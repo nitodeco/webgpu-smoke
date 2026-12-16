@@ -1,38 +1,40 @@
-export type FloorTextures = {
+export type MaterialTextures = {
   albedo: GPUTexture;
   normal: GPUTexture;
   roughness: GPUTexture;
   destroy: () => void;
 };
 
-type RgbaBytes = readonly [number, number, number, number];
-
-type TextureAsset = {
-  path: string;
-  format: GPUTextureFormat;
+export type SceneTextures = {
+  floor: MaterialTextures;
+  obstacles: MaterialTextures;
+  destroy: () => void;
 };
 
-const FLOOR_TEXTURE_BASE = `${import.meta.env.BASE_URL}textures/Concrete042A/`;
+type RgbaBytes = readonly [number, number, number, number];
 
-const FLOOR_ASSETS = {
-  albedo: {
-    path: `${FLOOR_TEXTURE_BASE}Concrete042A_Color.jpg`,
-    format: "rgba8unorm-srgb",
-  },
-  normal: {
-    path: `${FLOOR_TEXTURE_BASE}Concrete042A_NormalGL.jpg`,
-    format: "rgba8unorm",
-  },
-  roughness: {
-    path: `${FLOOR_TEXTURE_BASE}Concrete042A_Roughness.jpg`,
-    format: "rgba8unorm",
-  },
-} as const satisfies Record<"albedo" | "normal" | "roughness", TextureAsset>;
+type MaterialAssetSpec = {
+  id: string;
+  placeholderAlbedoSrgb: RgbaBytes;
+};
+
+const TEXTURES_BASE = `${import.meta.env.BASE_URL}textures/`;
+
+const FLOOR_ASSET_ID = "Concrete042A";
+
+// Order must match MATERIAL_INDEX_BY_MATERIAL in src/obstacles.ts.
+const OBSTACLE_MATERIAL_SPECS: readonly MaterialAssetSpec[] = [
+  { id: "Plaster001", placeholderAlbedoSrgb: [198, 195, 192, 255] },
+  { id: "Bricks059", placeholderAlbedoSrgb: [138, 86, 68, 255] },
+  { id: "Concrete031", placeholderAlbedoSrgb: [104, 102, 97, 255] },
+  { id: "Concrete048", placeholderAlbedoSrgb: [168, 159, 144, 255] },
+];
 
 // Matches the fallback flat floor linear albedo (0.11, 0.105, 0.1) encoded as sRGB.
-const PLACEHOLDER_ALBEDO_SRGB_BYTES: RgbaBytes = [93, 91, 89, 255];
+const PLACEHOLDER_FLOOR_ALBEDO_SRGB_BYTES: RgbaBytes = [93, 91, 89, 255];
 const PLACEHOLDER_NORMAL_BYTES: RgbaBytes = [128, 128, 255, 255];
 const PLACEHOLDER_ROUGHNESS_BYTES: RgbaBytes = [255, 255, 255, 255];
+const PLACEHOLDER_OBSTACLE_ROUGHNESS_BYTES: RgbaBytes = [220, 220, 220, 255];
 const BYTES_PER_PIXEL = 4;
 const FULLSCREEN_TRIANGLE_VERTEX_COUNT = 3;
 
@@ -57,6 +59,9 @@ fn fragmentMain(input: Varyings) -> @location(0) vec4f {
 }
 `;
 
+const getTexturePath = (assetId: string, mapSuffix: "Color" | "NormalGL" | "Roughness"): string =>
+  `${TEXTURES_BASE}${assetId}/${assetId}_${mapSuffix}.jpg`;
+
 const getMipLevelCount = (widthInPixels: number, heightInPixels: number): number =>
   Math.floor(Math.log2(Math.max(widthInPixels, heightInPixels))) + 1;
 
@@ -80,19 +85,78 @@ const createSolidTexture = (
   return texture;
 };
 
-export const createPlaceholderFloorTextures = (device: GPUDevice): FloorTextures => {
-  const albedo = createSolidTexture(device, "rgba8unorm-srgb", PLACEHOLDER_ALBEDO_SRGB_BYTES);
-  const normal = createSolidTexture(device, "rgba8unorm", PLACEHOLDER_NORMAL_BYTES);
-  const roughness = createSolidTexture(device, "rgba8unorm", PLACEHOLDER_ROUGHNESS_BYTES);
+const createSolidTextureArray = (
+  device: GPUDevice,
+  format: GPUTextureFormat,
+  layerPixelBytes: readonly RgbaBytes[],
+): GPUTexture => {
+  const layerCount = layerPixelBytes.length;
+  const texture = device.createTexture({
+    size: [1, 1, layerCount],
+    format,
+    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+  });
+  const packedBytes = new Uint8Array(layerCount * BYTES_PER_PIXEL);
+
+  for (const [layerIndex, pixelBytes] of layerPixelBytes.entries()) {
+    packedBytes.set(pixelBytes, layerIndex * BYTES_PER_PIXEL);
+  }
+
+  device.queue.writeTexture(
+    { texture },
+    packedBytes,
+    { bytesPerRow: BYTES_PER_PIXEL, rowsPerImage: 1 },
+    [1, 1, layerCount],
+  );
+
+  return texture;
+};
+
+const createMaterialTexturesHandle = (
+  albedo: GPUTexture,
+  normal: GPUTexture,
+  roughness: GPUTexture,
+): MaterialTextures => ({
+  albedo,
+  normal,
+  roughness,
+  destroy: () => {
+    albedo.destroy();
+    normal.destroy();
+    roughness.destroy();
+  },
+});
+
+export const createPlaceholderSceneTextures = (device: GPUDevice): SceneTextures => {
+  const floor = createMaterialTexturesHandle(
+    createSolidTexture(device, "rgba8unorm-srgb", PLACEHOLDER_FLOOR_ALBEDO_SRGB_BYTES),
+    createSolidTexture(device, "rgba8unorm", PLACEHOLDER_NORMAL_BYTES),
+    createSolidTexture(device, "rgba8unorm", PLACEHOLDER_ROUGHNESS_BYTES),
+  );
+  const obstacles = createMaterialTexturesHandle(
+    createSolidTextureArray(
+      device,
+      "rgba8unorm-srgb",
+      OBSTACLE_MATERIAL_SPECS.map((spec) => spec.placeholderAlbedoSrgb),
+    ),
+    createSolidTextureArray(
+      device,
+      "rgba8unorm",
+      OBSTACLE_MATERIAL_SPECS.map(() => PLACEHOLDER_NORMAL_BYTES),
+    ),
+    createSolidTextureArray(
+      device,
+      "rgba8unorm",
+      OBSTACLE_MATERIAL_SPECS.map(() => PLACEHOLDER_OBSTACLE_ROUGHNESS_BYTES),
+    ),
+  );
 
   return {
-    albedo,
-    normal,
-    roughness,
+    floor,
+    obstacles,
     destroy: () => {
-      albedo.destroy();
-      normal.destroy();
-      roughness.destroy();
+      floor.destroy();
+      obstacles.destroy();
     },
   };
 };
@@ -108,13 +172,14 @@ const createMipmapPipeline = (
     fragment: { module, targets: [{ format }] },
   });
 
-const encodeMipmaps = (
+const encodeMipmapsForLayer = (
   device: GPUDevice,
   encoder: GPUCommandEncoder,
   pipeline: GPURenderPipeline,
   sampler: GPUSampler,
   texture: GPUTexture,
   mipLevelCount: number,
+  layerIndex: number,
 ) => {
   const layout = pipeline.getBindGroupLayout(0);
 
@@ -124,7 +189,13 @@ const encodeMipmaps = (
       entries: [
         {
           binding: 0,
-          resource: texture.createView({ baseMipLevel: level - 1, mipLevelCount: 1 }),
+          resource: texture.createView({
+            dimension: "2d",
+            baseMipLevel: level - 1,
+            mipLevelCount: 1,
+            baseArrayLayer: layerIndex,
+            arrayLayerCount: 1,
+          }),
         },
         { binding: 1, resource: sampler },
       ],
@@ -132,7 +203,13 @@ const encodeMipmaps = (
     const pass = encoder.beginRenderPass({
       colorAttachments: [
         {
-          view: texture.createView({ baseMipLevel: level, mipLevelCount: 1 }),
+          view: texture.createView({
+            dimension: "2d",
+            baseMipLevel: level,
+            mipLevelCount: 1,
+            baseArrayLayer: layerIndex,
+            arrayLayerCount: 1,
+          }),
           loadOp: "clear",
           storeOp: "store",
         },
@@ -180,16 +257,71 @@ const uploadMipmappedTexture = (
     bitmap.width,
     bitmap.height,
   ]);
-  encodeMipmaps(device, encoder, pipeline, sampler, texture, mipLevelCount);
+  encodeMipmapsForLayer(device, encoder, pipeline, sampler, texture, mipLevelCount, 0);
 
   return texture;
 };
 
-export const loadFloorTextures = async (device: GPUDevice): Promise<FloorTextures> => {
-  const [albedoBitmap, normalBitmap, roughnessBitmap] = await Promise.all([
-    fetchImageBitmap(FLOOR_ASSETS.albedo.path),
-    fetchImageBitmap(FLOOR_ASSETS.normal.path),
-    fetchImageBitmap(FLOOR_ASSETS.roughness.path),
+const uploadMipmappedTextureArray = (
+  device: GPUDevice,
+  encoder: GPUCommandEncoder,
+  pipeline: GPURenderPipeline,
+  sampler: GPUSampler,
+  bitmaps: readonly ImageBitmap[],
+  format: GPUTextureFormat,
+): GPUTexture => {
+  const [maybeFirstBitmap] = bitmaps;
+
+  if (!maybeFirstBitmap) {
+    throw new Error("Cannot upload an empty texture array.");
+  }
+
+  const widthInPixels = maybeFirstBitmap.width;
+  const heightInPixels = maybeFirstBitmap.height;
+  const mipLevelCount = getMipLevelCount(widthInPixels, heightInPixels);
+  const texture = device.createTexture({
+    size: [widthInPixels, heightInPixels, bitmaps.length],
+    mipLevelCount,
+    format,
+    usage:
+      GPUTextureUsage.TEXTURE_BINDING |
+      GPUTextureUsage.COPY_DST |
+      GPUTextureUsage.RENDER_ATTACHMENT,
+  });
+
+  for (const [layerIndex, bitmap] of bitmaps.entries()) {
+    device.queue.copyExternalImageToTexture(
+      { source: bitmap },
+      { texture, origin: [0, 0, layerIndex] },
+      [widthInPixels, heightInPixels],
+    );
+    encodeMipmapsForLayer(device, encoder, pipeline, sampler, texture, mipLevelCount, layerIndex);
+  }
+
+  return texture;
+};
+
+export const loadSceneTextures = async (device: GPUDevice): Promise<SceneTextures> => {
+  const [
+    floorAlbedoBitmap,
+    floorNormalBitmap,
+    floorRoughnessBitmap,
+    obstacleAlbedoBitmaps,
+    obstacleNormalBitmaps,
+    obstacleRoughnessBitmaps,
+  ] = await Promise.all([
+    fetchImageBitmap(getTexturePath(FLOOR_ASSET_ID, "Color")),
+    fetchImageBitmap(getTexturePath(FLOOR_ASSET_ID, "NormalGL")),
+    fetchImageBitmap(getTexturePath(FLOOR_ASSET_ID, "Roughness")),
+    Promise.all(
+      OBSTACLE_MATERIAL_SPECS.map((spec) => fetchImageBitmap(getTexturePath(spec.id, "Color"))),
+    ),
+    Promise.all(
+      OBSTACLE_MATERIAL_SPECS.map((spec) => fetchImageBitmap(getTexturePath(spec.id, "NormalGL"))),
+    ),
+    Promise.all(
+      OBSTACLE_MATERIAL_SPECS.map((spec) => fetchImageBitmap(getTexturePath(spec.id, "Roughness"))),
+    ),
   ]);
 
   try {
@@ -203,45 +335,79 @@ export const loadFloorTextures = async (device: GPUDevice): Promise<FloorTexture
     const srgbPipeline = createMipmapPipeline(device, mipmapModule, "rgba8unorm-srgb");
     const unormPipeline = createMipmapPipeline(device, mipmapModule, "rgba8unorm");
     const encoder = device.createCommandEncoder();
-    const albedo = uploadMipmappedTexture(
-      device,
-      encoder,
-      srgbPipeline,
-      mipmapSampler,
-      albedoBitmap,
-      FLOOR_ASSETS.albedo.format,
+    const floor = createMaterialTexturesHandle(
+      uploadMipmappedTexture(
+        device,
+        encoder,
+        srgbPipeline,
+        mipmapSampler,
+        floorAlbedoBitmap,
+        "rgba8unorm-srgb",
+      ),
+      uploadMipmappedTexture(
+        device,
+        encoder,
+        unormPipeline,
+        mipmapSampler,
+        floorNormalBitmap,
+        "rgba8unorm",
+      ),
+      uploadMipmappedTexture(
+        device,
+        encoder,
+        unormPipeline,
+        mipmapSampler,
+        floorRoughnessBitmap,
+        "rgba8unorm",
+      ),
     );
-    const normal = uploadMipmappedTexture(
-      device,
-      encoder,
-      unormPipeline,
-      mipmapSampler,
-      normalBitmap,
-      FLOOR_ASSETS.normal.format,
-    );
-    const roughness = uploadMipmappedTexture(
-      device,
-      encoder,
-      unormPipeline,
-      mipmapSampler,
-      roughnessBitmap,
-      FLOOR_ASSETS.roughness.format,
+    const obstacles = createMaterialTexturesHandle(
+      uploadMipmappedTextureArray(
+        device,
+        encoder,
+        srgbPipeline,
+        mipmapSampler,
+        obstacleAlbedoBitmaps,
+        "rgba8unorm-srgb",
+      ),
+      uploadMipmappedTextureArray(
+        device,
+        encoder,
+        unormPipeline,
+        mipmapSampler,
+        obstacleNormalBitmaps,
+        "rgba8unorm",
+      ),
+      uploadMipmappedTextureArray(
+        device,
+        encoder,
+        unormPipeline,
+        mipmapSampler,
+        obstacleRoughnessBitmaps,
+        "rgba8unorm",
+      ),
     );
     device.queue.submit([encoder.finish()]);
 
     return {
-      albedo,
-      normal,
-      roughness,
+      floor,
+      obstacles,
       destroy: () => {
-        albedo.destroy();
-        normal.destroy();
-        roughness.destroy();
+        floor.destroy();
+        obstacles.destroy();
       },
     };
   } finally {
-    albedoBitmap.close();
-    normalBitmap.close();
-    roughnessBitmap.close();
+    floorAlbedoBitmap.close();
+    floorNormalBitmap.close();
+    floorRoughnessBitmap.close();
+
+    for (const bitmap of [
+      ...obstacleAlbedoBitmaps,
+      ...obstacleNormalBitmaps,
+      ...obstacleRoughnessBitmaps,
+    ]) {
+      bitmap.close();
+    }
   }
 };

@@ -7,6 +7,9 @@
 @group(0) @binding(6) var floorNormal: texture_2d<f32>;
 @group(0) @binding(7) var floorRoughness: texture_2d<f32>;
 @group(0) @binding(8) var floorSampler: sampler;
+@group(0) @binding(9) var obstacleAlbedos: texture_2d_array<f32>;
+@group(0) @binding(10) var obstacleNormals: texture_2d_array<f32>;
+@group(0) @binding(11) var obstacleRoughnesses: texture_2d_array<f32>;
 
 const ALBEDO = 0.92;
 const PHASE_ASYMMETRY = 0.35;
@@ -15,11 +18,14 @@ const SKY_COLOR = vec3f(0.32, 0.4, 0.55);
 const SKY_TOP = vec3f(0.1, 0.12, 0.16);
 const SKY_BOTTOM = vec3f(0.02, 0.022, 0.028);
 const FLOOR_FADE_PER_EXTENT = 0.14;
-const OBSTACLE_COLOR = vec3f(0.24, 0.25, 0.28);
 const SELECTION_COLOR = vec3f(0.95, 0.74, 0.42);
 const OBSTACLE_RAY_MIN_T = 1.0e-4;
 const OBSTACLE_SHADOW_BIAS = 1.0e-3;
 const OBSTACLE_MAX_T = 1.0e6;
+const OBSTACLE_MIN_ROUGHNESS = 0.25;
+const OBSTACLE_F0 = 0.04;
+const OBSTACLE_GRAZING_DENOM = 0.05;
+const OBSTACLE_MATERIAL_COUNT = 4u;
 // Treat 1 world unit as 4 m and each concrete tile as 2 m x 2 m.
 const FLOOR_TILES_PER_UNIT = 2.0;
 const FLOOR_DETAIL_SCALE = 0.61803399;
@@ -204,14 +210,182 @@ fn background(origin: vec3f, rayVector: vec3f, direction: vec3f) -> vec3f {
   return mix(sky, lit, fade);
 }
 
+struct SurfaceSample {
+  albedo: vec3f,
+  normal: vec3f,
+  roughness: f32,
+}
+
+struct ObstacleMaterialParams {
+  tilesPerUnit: f32,
+  normalStrength: f32,
+  albedoTint: vec3f,
+}
+
+fn getObstacleMaterialParams(materialIndex: u32) -> ObstacleMaterialParams {
+  // 0: Plaster001, 1: Bricks059 (1 m tile), 2: Concrete031, 3: Concrete048.
+  if (materialIndex == 1u) {
+    return ObstacleMaterialParams(4.0, 1.35, vec3f(0.45, 0.42, 0.42));
+  }
+  if (materialIndex == 2u) {
+    return ObstacleMaterialParams(2.0, 1.25, vec3f(0.58, 0.59, 0.61));
+  }
+  if (materialIndex == 3u) {
+    return ObstacleMaterialParams(2.0, 1.2, vec3f(0.42, 0.41, 0.4));
+  }
+  return ObstacleMaterialParams(2.0, 1.15, vec3f(0.32, 0.33, 0.35));
+}
+
+fn samplePlaneMaterial(
+  position: vec3f,
+  dPosDx: vec3f,
+  dPosDy: vec3f,
+  tangent: vec3f,
+  bitangent: vec3f,
+  surfaceNormal: vec3f,
+  materialIndex: u32,
+  params: ObstacleMaterialParams,
+) -> SurfaceSample {
+  let uv = vec2f(dot(position, tangent), dot(position, bitangent)) * params.tilesPerUnit;
+  let dUvDx = vec2f(dot(dPosDx, tangent), dot(dPosDx, bitangent)) * params.tilesPerUnit;
+  let dUvDy = vec2f(dot(dPosDy, tangent), dot(dPosDy, bitangent)) * params.tilesPerUnit;
+  let albedo = textureSampleGrad(obstacleAlbedos, floorSampler, uv, materialIndex, dUvDx, dUvDy).rgb
+    * params.albedoTint;
+  let normalMap = textureSampleGrad(obstacleNormals, floorSampler, uv, materialIndex, dUvDx, dUvDy).xyz
+    * 2.0 - 1.0;
+  let mappedNormal = normalize(
+    tangent * (normalMap.x * params.normalStrength)
+      - bitangent * (normalMap.y * params.normalStrength)
+      + surfaceNormal * max(normalMap.z, 1.0e-3),
+  );
+  let roughness = clamp(
+    textureSampleGrad(obstacleRoughnesses, floorSampler, uv, materialIndex, dUvDx, dUvDy).r,
+    OBSTACLE_MIN_ROUGHNESS,
+    1.0,
+  );
+  return SurfaceSample(albedo, mappedNormal, roughness);
+}
+
+fn sampleObstacleSurface(
+  obstacle: Obstacle,
+  hitPosition: vec3f,
+  geometricNormal: vec3f,
+  dHitDx: vec3f,
+  dHitDy: vec3f,
+) -> SurfaceSample {
+  let materialIndex = min(obstacle.materialIndex, OBSTACLE_MATERIAL_COUNT - 1u);
+  let params = getObstacleMaterialParams(materialIndex);
+
+  if (obstacle.kind == OBSTACLE_BOX) {
+    let localPos = select(
+      rotateY(hitPosition - obstacle.center, -obstacle.yaw),
+      hitPosition,
+      obstacle.yaw == 0.0,
+    );
+    let localNormal = rotateY(geometricNormal, -obstacle.yaw);
+    let localDPosDx = rotateY(dHitDx, -obstacle.yaw);
+    let localDPosDy = rotateY(dHitDy, -obstacle.yaw);
+
+    var localTangent = vec3f(sign(localNormal.z), 0.0, 0.0);
+    var localBitangent = vec3f(0.0, -1.0, 0.0);
+    if (abs(localNormal.x) > 0.5) {
+      localTangent = vec3f(0.0, 0.0, -sign(localNormal.x));
+      localBitangent = vec3f(0.0, -1.0, 0.0);
+    } else if (abs(localNormal.y) > 0.5) {
+      localTangent = vec3f(1.0, 0.0, 0.0);
+      localBitangent = vec3f(0.0, 0.0, sign(localNormal.y));
+    }
+
+    let localSample = samplePlaneMaterial(
+      localPos,
+      localDPosDx,
+      localDPosDy,
+      localTangent,
+      localBitangent,
+      localNormal,
+      materialIndex,
+      params,
+    );
+    return SurfaceSample(
+      localSample.albedo,
+      normalize(rotateY(localSample.normal, obstacle.yaw)),
+      localSample.roughness,
+    );
+  }
+
+  let localPos = hitPosition - obstacle.center;
+  let sharpWeights = pow(abs(geometricNormal), vec3f(4.0));
+  let weights = sharpWeights / max(sharpWeights.x + sharpWeights.y + sharpWeights.z, 1.0e-5);
+  let signX = select(-1.0, 1.0, geometricNormal.x >= 0.0);
+  let signY = select(-1.0, 1.0, geometricNormal.y >= 0.0);
+  let signZ = select(-1.0, 1.0, geometricNormal.z >= 0.0);
+
+  let sampleX = samplePlaneMaterial(
+    localPos,
+    dHitDx,
+    dHitDy,
+    vec3f(0.0, 0.0, -signX),
+    vec3f(0.0, -1.0, 0.0),
+    geometricNormal,
+    materialIndex,
+    params,
+  );
+  let sampleY = samplePlaneMaterial(
+    localPos,
+    dHitDx,
+    dHitDy,
+    vec3f(1.0, 0.0, 0.0),
+    vec3f(0.0, 0.0, signY),
+    geometricNormal,
+    materialIndex,
+    params,
+  );
+  let sampleZ = samplePlaneMaterial(
+    localPos,
+    dHitDx,
+    dHitDy,
+    vec3f(signZ, 0.0, 0.0),
+    vec3f(0.0, -1.0, 0.0),
+    geometricNormal,
+    materialIndex,
+    params,
+  );
+
+  let albedo = sampleX.albedo * weights.x + sampleY.albedo * weights.y + sampleZ.albedo * weights.z;
+  let normal = normalize(
+    sampleX.normal * weights.x + sampleY.normal * weights.y + sampleZ.normal * weights.z,
+  );
+  let roughness =
+    sampleX.roughness * weights.x + sampleY.roughness * weights.y + sampleZ.roughness * weights.z;
+  return SurfaceSample(albedo, normal, roughness);
+}
+
 fn shadeObstacle(
   hitPosition: vec3f,
-  normal: vec3f,
+  geometricNormal: vec3f,
+  rayVector: vec3f,
   viewDirection: vec3f,
+  hitDistance: f32,
   obstacleIndex: i32,
   cellsPerUnit: f32,
 ) -> vec3f {
-  let lightSamplePos = hitPosition + normal * (2.5 / cellsPerUnit);
+  let obstacle = obstacles.items[u32(obstacleIndex)];
+  let pixelScale = 2.0 * view.tanHalfFov / view.resolution.y;
+  let dRayDx = view.cameraRight * pixelScale;
+  let dRayDy = -view.cameraUp * pixelScale;
+  let rayLength = length(rayVector);
+  let rayParameter = hitDistance / rayLength;
+  let denom = dot(rayVector, geometricNormal);
+  let minDenom = OBSTACLE_GRAZING_DENOM * rayLength;
+  let safeDenom = select(-max(-denom, minDenom), max(denom, minDenom), denom >= 0.0);
+  let dHitDx = (dRayDx - rayVector * (dot(dRayDx, geometricNormal) / safeDenom)) * rayParameter;
+  let dHitDy = (dRayDy - rayVector * (dot(dRayDy, geometricNormal) / safeDenom)) * rayParameter;
+  let surface = sampleObstacleSurface(obstacle, hitPosition, geometricNormal, dHitDx, dHitDy);
+  let albedo = surface.albedo;
+  let normal = surface.normal;
+  let roughness = surface.roughness;
+
+  let lightSamplePos = hitPosition + geometricNormal * (2.5 / cellsPerUnit);
   let sampleCoord = toTextureCoordinate(lightSamplePos);
   let isInsideBox = all(sampleCoord >= vec3f(0.0)) && all(sampleCoord <= vec3f(1.0));
   var lightSample = vec2f(1.0, 1.0);
@@ -225,30 +399,50 @@ fn shadeObstacle(
     }
   }
   let isShadowed = isOccludedByObstacles(
-    hitPosition + normal * OBSTACLE_SHADOW_BIAS,
+    hitPosition + geometricNormal * OBSTACLE_SHADOW_BIAS,
     view.lightDirection,
     OBSTACLE_SHADOW_BIAS,
     OBSTACLE_MAX_T,
   );
   let keyShadow = select(lightSample.x, 0.0, isShadowed);
+
+  let viewDir = -viewDirection;
   let nDotL = max(dot(normal, view.lightDirection), 0.0);
-  let diffuse = LIGHT_COLOR * (nDotL * keyShadow * view.lightIntensity / PI);
-  let halfVector = normalize(view.lightDirection - viewDirection);
-  let specular = LIGHT_COLOR * (pow(max(dot(normal, halfVector), 0.0), 48.0) * 0.14 * keyShadow * view.lightIntensity / PI);
+  let nDotV = max(dot(normal, viewDir), 1.0e-4);
+  let halfVector = normalize(view.lightDirection + viewDir);
+  let nDotH = max(dot(normal, halfVector), 0.0);
+  let vDotH = max(dot(viewDir, halfVector), 0.0);
+
+  let fresnel = OBSTACLE_F0 + (1.0 - OBSTACLE_F0) * pow(1.0 - vDotH, 5.0);
+  let alpha = roughness * roughness;
+  let alphaSquared = alpha * alpha;
+  let ndfDenominator = nDotH * nDotH * (alphaSquared - 1.0) + 1.0;
+  let ndf = alphaSquared / (PI * ndfDenominator * ndfDenominator);
+  let smithK = (roughness + 1.0) * (roughness + 1.0) * 0.125;
+  let visibility = 0.25 / ((nDotL * (1.0 - smithK) + smithK) * (nDotV * (1.0 - smithK) + smithK));
+  let directDiffuse = albedo * ((1.0 - fresnel) / PI);
+  let directSpecular = vec3f(ndf * visibility * fresnel);
+  let direct = LIGHT_COLOR * (view.lightIntensity * keyShadow * nDotL) * (directDiffuse + directSpecular);
+
   let hemisphere = normal.y * 0.5 + 0.5;
-  let ambient = SKY_COLOR * (0.14 + 0.22 * hemisphere) * lightSample.y + FLOOR_MEAN_ALBEDO * (0.18 * (1.0 - hemisphere));
-  let heatPos = hitPosition + normal * (1.5 / cellsPerUnit);
+  let skyDiffuse = albedo * SKY_COLOR * (0.14 + 0.22 * hemisphere) * lightSample.y;
+  let floorBounce = albedo * FLOOR_MEAN_ALBEDO * (0.18 * (1.0 - hemisphere));
+  let skyFresnel = OBSTACLE_F0 + (max(1.0 - roughness, OBSTACLE_F0) - OBSTACLE_F0) * pow(1.0 - nDotV, 5.0);
+  let skySpecular = SKY_COLOR * (0.14 * skyFresnel * (1.0 - roughness * 0.6)) * lightSample.y;
+
+  let heatPos = hitPosition + geometricNormal * (1.5 / cellsPerUnit);
   let heatCoord = toTextureCoordinate(heatPos);
   let isHeatInside = all(heatCoord >= vec3f(0.0)) && all(heatCoord <= vec3f(1.0));
   let nearbyTemp = select(0.0, textureSampleLevel(scalars, linearSampler, heatCoord, 0.0).y, isHeatInside);
-  let fireBounce = incandescence(nearbyTemp) * view.glow * 0.06;
-  let fresnel = pow(1.0 - max(dot(normal, -viewDirection), 0.0), 2.5);
+  let fireBounce = albedo * incandescence(nearbyTemp) * view.glow * 0.08;
+
+  let selectionFresnel = pow(1.0 - max(dot(geometricNormal, viewDir), 0.0), 2.5);
   let selectionRim = select(
     vec3f(0.0),
-    SELECTION_COLOR * (0.12 + 0.55 * fresnel),
+    SELECTION_COLOR * (0.12 + 0.55 * selectionFresnel),
     obstacleIndex == obstacles.selectedIndex,
   );
-  return OBSTACLE_COLOR * (diffuse + ambient + fireBounce) + specular + selectionRim;
+  return direct + skyDiffuse + floorBounce + skySpecular + fireBounce + selectionRim;
 }
 
 fn toneMap(color: vec3f) -> vec3f {
@@ -279,7 +473,9 @@ fn fragmentMain(input: Varyings) -> @location(0) vec4f {
     surfaceColor = shadeObstacle(
       origin + direction * obstacleHit.t,
       obstacleHit.normal,
+      rayVector,
       direction,
+      obstacleHit.t,
       obstacleHit.index,
       cellsPerUnit,
     );

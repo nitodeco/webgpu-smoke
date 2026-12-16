@@ -46,6 +46,7 @@ src/
 ## Credits
 
 - Ground concrete texture: [Concrete 042 A](https://ambientcg.com/a/Concrete042A) from [ambientCG](https://ambientcg.com), licensed under [CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/).
+- Scene obstacle textures: [Plaster 001](https://ambientcg.com/a/Plaster001), [Bricks 059](https://ambientcg.com/a/Bricks059), [Concrete 031](https://ambientcg.com/a/Concrete031) and [Concrete 048](https://ambientcg.com/a/Concrete048) from [ambientCG](https://ambientcg.com), licensed under [CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/).
 
 ## License
 

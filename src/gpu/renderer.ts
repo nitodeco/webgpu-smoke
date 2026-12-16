@@ -1,6 +1,6 @@
 import { getShaderSource } from "./shaders";
 import type { Vector } from "./camera";
-import type { FloorTextures } from "./textures";
+import type { SceneTextures } from "./textures";
 import {
   createBindGroup,
   createComputePipeline,
@@ -28,7 +28,7 @@ export type ViewParams = {
 
 export type Renderer = {
   writeView: (params: ViewParams) => void;
-  setFloorTextures: (floorTextures: FloorTextures) => void;
+  setSceneTextures: (sceneTextures: SceneTextures) => void;
   encodeLight: (pass: GPUComputePassEncoder, stateIndex: 0 | 1) => void;
   encodeRender: (pass: GPURenderPassEncoder, stateIndex: 0 | 1) => void;
   destroy: () => void;
@@ -45,12 +45,17 @@ const createRenderBindGroups = (
   lightView: GPUTextureView,
   linearSampler: GPUSampler,
   obstacles: GPUBufferBinding,
-  floorTextures: FloorTextures,
-  floorSampler: GPUSampler,
+  sceneTextures: SceneTextures,
+  surfaceSampler: GPUSampler,
 ) => {
-  const floorAlbedoView = floorTextures.albedo.createView();
-  const floorNormalView = floorTextures.normal.createView();
-  const floorRoughnessView = floorTextures.roughness.createView();
+  const floorAlbedoView = sceneTextures.floor.albedo.createView();
+  const floorNormalView = sceneTextures.floor.normal.createView();
+  const floorRoughnessView = sceneTextures.floor.roughness.createView();
+  const obstacleAlbedoView = sceneTextures.obstacles.albedo.createView({ dimension: "2d-array" });
+  const obstacleNormalView = sceneTextures.obstacles.normal.createView({ dimension: "2d-array" });
+  const obstacleRoughnessView = sceneTextures.obstacles.roughness.createView({
+    dimension: "2d-array",
+  });
 
   return scalars.map((texture) =>
     createBindGroup(device, renderPipeline, [
@@ -62,7 +67,10 @@ const createRenderBindGroups = (
       floorAlbedoView,
       floorNormalView,
       floorRoughnessView,
-      floorSampler,
+      surfaceSampler,
+      obstacleAlbedoView,
+      obstacleNormalView,
+      obstacleRoughnessView,
     ]),
   );
 };
@@ -92,7 +100,7 @@ export const createRenderer = (
   scalars: readonly [GPUTexture, GPUTexture],
   obstaclesBuffer: GPUBuffer,
   [width, height, depth]: GridSize,
-  initialFloorTextures: FloorTextures,
+  initialSceneTextures: SceneTextures,
 ): Renderer => {
   const lightSize: GridSize = [Math.ceil(width / 2), Math.ceil(height / 2), Math.ceil(depth / 2)];
   const light = createVolume(device, lightSize, "rgba16float");
@@ -143,7 +151,7 @@ export const createRenderer = (
       lightView,
       linearSampler,
       obstacles,
-      initialFloorTextures,
+      initialSceneTextures,
       floorSampler,
     ),
   };
@@ -153,7 +161,7 @@ export const createRenderer = (
     writeView: (params) => {
       device.queue.writeBuffer(viewBuffer, 0, packView(params));
     },
-    setFloorTextures: (floorTextures) => {
+    setSceneTextures: (sceneTextures) => {
       bindingState.renderBindGroups = createRenderBindGroups(
         device,
         renderPipeline,
@@ -162,7 +170,7 @@ export const createRenderer = (
         lightView,
         linearSampler,
         obstacles,
-        floorTextures,
+        sceneTextures,
         floorSampler,
       );
     },
