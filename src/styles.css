@@ -218,6 +218,34 @@ button[aria-pressed="true"] {
   color: #ffffff;
 }
 
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.object-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+
+.object-row {
+  display: flex;
+  gap: 6px;
+}
+
+.remove-button {
+  flex: 0 0 auto;
+  color: #8b9099;
+}
+
+.hint {
+  margin: 4px 0 2px;
+  font-size: 11px;
+  color: #8b9099;
+}
+
 .error {
   position: fixed;
   inset: 0;

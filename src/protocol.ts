@@ -1,3 +1,4 @@
+import type { Obstacle, ObstacleKind } from "./obstacles";
 import type { Settings } from "./settings";
 
 export type Stats = {
@@ -10,8 +11,24 @@ export type MainMessage =
   | { type: "init"; canvas: OffscreenCanvas; settings: Settings; width: number; height: number }
   | { type: "settings"; settings: Settings }
   | { type: "resize"; width: number; height: number }
-  | { type: "orbit"; deltaX: number; deltaY: number }
+  | { type: "pointerDown"; ndcX: number; ndcY: number; isShiftKey: boolean }
+  | {
+      type: "pointerMove";
+      ndcX: number;
+      ndcY: number;
+      deltaX: number;
+      deltaY: number;
+      isShiftKey: boolean;
+    }
+  | { type: "pointerUp" }
   | { type: "zoom"; delta: number }
+  | { type: "addObstacle"; kind: ObstacleKind }
+  | { type: "removeObstacle"; id: number }
+  | { type: "selectObstacle"; maybeId: number | undefined }
+  | { type: "updateObstacle"; id: number; size?: number; yawInRadians?: number }
   | { type: "reset" };
 
-export type WorkerMessage = { type: "stats"; stats: Stats } | { type: "error"; message: string };
+export type WorkerMessage =
+  | { type: "stats"; stats: Stats }
+  | { type: "obstacles"; obstacles: Obstacle[]; maybeSelectedId: number | undefined }
+  | { type: "error"; message: string };
