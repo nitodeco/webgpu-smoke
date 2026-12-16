@@ -14,12 +14,21 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
 
   let cell = vec3i(id);
   let position = vec3f(id);
+  let sizeFloat = vec3f(size);
   let source = trace(centered, linearSampler, position, params.dt);
   let predicted = textureLoad(forward, cell, 0);
-  let reversed = sampleScalars(forward, linearSampler, trace(centered, linearSampler, position, -params.dt));
-  let corrected = predicted + 0.5 * (textureLoad(scalars, cell, 0) - reversed);
-  let range = cornerRange(scalars, source);
-  let limited = select(clamp(corrected, range[0], range[1]), vec4f(0.0), !isInDomain(source, vec3f(size)));
+  var limited = vec4f(0.0);
+  if (isInOpenDomain(source, sizeFloat)) {
+    let reverseSource = trace(centered, linearSampler, position, -params.dt);
+    if (isInOpenDomain(reverseSource, sizeFloat)) {
+      let reversed = sampleScalars(forward, linearSampler, reverseSource);
+      let corrected = predicted + 0.5 * (textureLoad(scalars, cell, 0) - reversed);
+      let range = cornerRange(scalars, source);
+      limited = clamp(corrected, range[0], range[1]);
+    } else {
+      limited = predicted;
+    }
+  }
 
   let falloff = emitterFalloff(params, position);
   let jitter = 0.6 + 0.8 * hash(vec4u(id, params.frame));

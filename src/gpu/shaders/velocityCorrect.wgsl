@@ -7,19 +7,57 @@
 @group(0) @binding(6) var output: texture_storage_3d<rgba16float, write>;
 
 const SPONGE_WIDTH_IN_CELLS = 4.0;
-const SPONGE_RATE_PER_SECOND = 8.0;
+const TOP_SPONGE_RATE_PER_SECOND = 8.0;
+const SIDE_TANGENTIAL_SPONGE_RATE = 4.0;
+const SIDE_INFLOW_SPONGE_RATE = 2.0;
 const EXCESS_SPEED_THRESHOLD = 1.5;
 const EXCESS_SPEED_DAMPING = 4.0;
 
-// Absorbing layer along the open sides and for top backflow/tangential swirl keeps the far field quiescent.
+// Directional absorbing layer on all five open faces: outward normal flow is never damped so
+// smoke exits freely through the sides and ceiling, while backflow and boundary-tangential swirl
+// are attenuated to prevent ceiling roll-up and open-boundary backflow instability.
 fn spongeDamping(position: vec3f, size: vec3f, component: u32, velocityValue: f32, dt: f32) -> f32 {
-  let distanceToSide = min(min(position.x, size.x - 1.0 - position.x), min(position.z, size.z - 1.0 - position.z));
-  let sideDepth = saturate(1.0 - (distanceToSide + 0.5) / SPONGE_WIDTH_IN_CELLS);
-  let distanceToTop = size.y - 1.0 - position.y;
-  let isTopOutflow = component == 1u && velocityValue > 0.0;
-  let topDepth = select(saturate(1.0 - (distanceToTop + 0.5) / SPONGE_WIDTH_IN_CELLS), 0.0, isTopOutflow);
-  let depth = max(sideDepth, topDepth);
-  return exp(-SPONGE_RATE_PER_SECOND * depth * depth * dt);
+  let lowX = saturate(1.0 - (position.x + 0.5) / SPONGE_WIDTH_IN_CELLS);
+  let highX = saturate(1.0 - (size.x - 0.5 - position.x) / SPONGE_WIDTH_IN_CELLS);
+  let lowZ = saturate(1.0 - (position.z + 0.5) / SPONGE_WIDTH_IN_CELLS);
+  let highZ = saturate(1.0 - (size.z - 0.5 - position.z) / SPONGE_WIDTH_IN_CELLS);
+  let topDepth = saturate(1.0 - (size.y - 0.5 - position.y) / SPONGE_WIDTH_IN_CELLS);
+
+  var rate = 0.0;
+  if (component == 0u) {
+    if ((lowX > 0.0 && velocityValue < 0.0) || (highX > 0.0 && velocityValue > 0.0)) {
+      return 1.0;
+    }
+
+    let normalDepth = select(lowX, 0.0, velocityValue <= 0.0) + select(highX, 0.0, velocityValue >= 0.0);
+    let sideTangential = max(lowZ, highZ);
+    rate = max(
+      max(SIDE_INFLOW_SPONGE_RATE * normalDepth * normalDepth, SIDE_TANGENTIAL_SPONGE_RATE * sideTangential * sideTangential),
+      TOP_SPONGE_RATE_PER_SECOND * topDepth * topDepth,
+    );
+  } else if (component == 1u) {
+    if (topDepth > 0.0 && velocityValue > 0.0) {
+      return 1.0;
+    }
+
+    let sideTangential = max(max(lowX, highX), max(lowZ, highZ));
+    rate = max(
+      TOP_SPONGE_RATE_PER_SECOND * topDepth * topDepth,
+      SIDE_TANGENTIAL_SPONGE_RATE * sideTangential * sideTangential,
+    );
+  } else {
+    if ((lowZ > 0.0 && velocityValue < 0.0) || (highZ > 0.0 && velocityValue > 0.0)) {
+      return 1.0;
+    }
+
+    let normalDepth = select(lowZ, 0.0, velocityValue <= 0.0) + select(highZ, 0.0, velocityValue >= 0.0);
+    let sideTangential = max(lowX, highX);
+    rate = max(
+      max(SIDE_INFLOW_SPONGE_RATE * normalDepth * normalDepth, SIDE_TANGENTIAL_SPONGE_RATE * sideTangential * sideTangential),
+      TOP_SPONGE_RATE_PER_SECOND * topDepth * topDepth,
+    );
+  }
+  return exp(-rate * dt);
 }
 
 fn dampExcessSpeed(value: f32, speedScale: f32, dt: f32) -> f32 {
@@ -38,6 +76,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   }
 
   let size = textureDimensions(centered);
+  let sizeInt = vec3i(size);
   let sizeFloat = vec3f(size);
   let speedScale = characteristicSpeed(params, sizeFloat.y);
   let maxSpeed = maxAllowedSpeed(params, sizeFloat.y);
@@ -53,15 +92,19 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     let position = facePosition(id, component);
     let offset = 0.5 * vec3f(axis(component));
     let source = trace(centered, linearSampler, position, params.dt);
-    let reversed = sampleFace(forward, linearSampler, trace(centered, linearSampler, position, -params.dt), component);
-    let corrected = predicted[component] + 0.5 * (original[component] - reversed);
-    let range = cornerRange(velocity, source + offset);
-    let limited = select(
-      clamp(corrected, range[0][component], range[1][component]),
-      0.0,
-      !isInOpenDomain(source, sizeFloat),
-    );
-    let force = 0.5 * (loadForce(texel, vec3i(size)) + loadForce(texel - axis(component), vec3i(size)));
+    var limited = 0.0;
+    if (isInOpenDomain(source, sizeFloat)) {
+      let reverseSource = trace(centered, linearSampler, position, -params.dt);
+      if (isInOpenDomain(reverseSource, sizeFloat)) {
+        let reversed = sampleFace(forward, linearSampler, reverseSource, component);
+        let corrected = predicted[component] + 0.5 * (original[component] - reversed);
+        let range = faceCornerRange(velocity, source + offset, sizeInt, component);
+        limited = clamp(corrected, range.x, range.y);
+      } else {
+        limited = predicted[component];
+      }
+    }
+    let force = 0.5 * (loadForce(texel, sizeInt) + loadForce(texel - axis(component), sizeInt));
     let forced = limited + params.dt * force[component];
     let damped = dampExcessSpeed(forced, speedScale, params.dt) * spongeDamping(position, sizeFloat, component, forced, params.dt);
     let emitted = mix(damped, params.emitterVelocity[component], emitterFalloff(params, position));
