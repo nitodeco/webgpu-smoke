@@ -1,11 +1,12 @@
 :root {
   color-scheme: dark;
   font:
-    13px/1.4 ui-sans-serif,
-    system-ui,
-    sans-serif;
-  color: #d8dadf;
-  background: #060708;
+    12px/1.5 ui-monospace,
+    "SF Mono",
+    Menlo,
+    monospace;
+  color: #c8c8c8;
+  background: #000000;
 }
 
 * {
@@ -33,57 +34,24 @@ canvas:active {
 }
 
 .panel {
-  user-select: none;
   position: fixed;
-  top: 12px;
-  right: 12px;
-  width: 260px;
-  max-height: calc(100% - 24px);
+  top: 0;
+  right: 0;
+  width: 248px;
+  max-height: 100%;
   overflow-y: auto;
-  padding: 10px 12px;
-  border: 1px solid #ffffff1a;
-  border-radius: 10px;
-  background: #0d0f12d9;
-  backdrop-filter: blur(10px);
+  padding: 12px 14px;
+  background: #000000cc;
+  user-select: none;
 }
 
 .panel > summary {
   display: flex;
-  align-items: flex-start;
+  align-items: baseline;
   justify-content: space-between;
   gap: 8px;
   cursor: pointer;
   list-style: none;
-}
-
-.heading {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.toggle {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 24px;
-  height: 24px;
-  border: 1px solid #ffffff1f;
-  border-radius: 6px;
-  background: #ffffff0d;
-  color: #8b9099;
-}
-
-.toggle::before {
-  content: "\2212";
-}
-
-.panel:not([open]) .toggle::before {
-  content: "+";
-}
-
-.panel:not([open]) {
-  width: auto;
 }
 
 .panel > summary::-webkit-details-marker {
@@ -91,57 +59,100 @@ canvas:active {
 }
 
 .panel[open] > summary {
-  margin-bottom: 10px;
+  margin-bottom: 12px;
+}
+
+.panel:not([open]) {
+  width: auto;
+  padding: 8px 12px;
+}
+
+.panel:not([open]) .heading {
+  display: none;
+}
+
+.heading {
+  display: flex;
+  flex-direction: column;
 }
 
 .title {
-  font-size: 14px;
-  font-weight: 600;
+  color: #ffffff;
 }
 
 .stats {
-  font-size: 12px;
   font-variant-numeric: tabular-nums;
-  color: #8b9099;
+  color: #777777;
 }
 
-.segmented {
+.toggle {
+  color: #777777;
+}
+
+.toggle::before {
+  content: "[\2212]";
+}
+
+.panel:not([open]) .toggle::before {
+  content: "[+]";
+}
+
+.segmented,
+.row {
   display: flex;
-  margin-bottom: 6px;
-  border: 1px solid #ffffff1f;
-  border-radius: 6px;
-  overflow: hidden;
-}
-
-.segmented button {
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-}
-
-.segmented button[aria-pressed="true"] {
-  background: #c9a46a26;
+  gap: 12px;
+  margin-bottom: 8px;
 }
 
 .row {
-  display: flex;
-  gap: 6px;
-  margin-bottom: 10px;
+  margin-bottom: 12px;
+}
+
+button {
+  padding: 0;
+  border: 0;
+  font: inherit;
+  color: #777777;
+  background: none;
+  cursor: pointer;
+}
+
+button:hover {
+  color: #ffffff;
+}
+
+button[aria-pressed="true"] {
+  color: #ffffff;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.slider {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  margin-bottom: 6px;
+}
+
+.slider input {
+  grid-column: 1 / -1;
+  width: 100%;
+  margin: 2px 0 0;
+  accent-color: #bbbbbb;
+}
+
+.slider output {
+  font-variant-numeric: tabular-nums;
+  color: #777777;
 }
 
 .group {
-  margin-top: 6px;
-  border-top: 1px solid #ffffff14;
-  padding-top: 6px;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid #ffffff1a;
 }
 
 .group > summary {
-  margin-bottom: 4px;
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: #8b9099;
+  color: #777777;
   cursor: pointer;
 }
 
@@ -149,38 +160,8 @@ canvas:active {
   margin-bottom: 8px;
 }
 
-.slider {
-  display: grid;
-  grid-template-columns: 1fr auto;
-  gap: 2px 8px;
-  margin-bottom: 6px;
-}
-
-.slider input {
-  grid-column: 1 / -1;
-  width: 100%;
-  accent-color: #c9a46a;
-}
-
-.slider output {
-  font-variant-numeric: tabular-nums;
-  color: #8b9099;
-}
-
-button {
-  flex: 1;
-  padding: 5px 8px;
-  border: 1px solid #ffffff1f;
-  border-radius: 6px;
-  font: inherit;
-  color: inherit;
-  background: #ffffff0d;
-  cursor: pointer;
-}
-
-button[aria-pressed="true"] {
-  border-color: #c9a46a;
-  color: #f1d6a8;
+.group > summary:hover {
+  color: #ffffff;
 }
 
 .error {
@@ -190,13 +171,5 @@ button[aria-pressed="true"] {
   place-items: center;
   padding: 24px;
   text-align: center;
-  color: #f3a0a0;
-}
-
-.panel:not([open]) .heading {
-  display: none;
-}
-
-.panel:not([open]) {
-  padding: 6px;
+  color: #e08080;
 }
