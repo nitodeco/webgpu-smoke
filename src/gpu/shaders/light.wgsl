@@ -11,7 +11,8 @@ const OBSTACLE_SKY_TRANSMITTANCE = 0.25;
 // Optical depth from a point to the domain boundary along a direction, in grid-cell units.
 fn opticalDepth(start: vec3f, direction: vec3f, size: vec3f) -> f32 {
   let stepCount = u32(ceil(length(size) / LIGHT_STEP_IN_CELLS));
-  let depthPerSample = LIGHT_STEP_IN_CELLS * view.extinction / size.y;
+  let cellsPerUnit = size.y / (2.0 * view.boxExtent.y);
+  let depthPerSample = LIGHT_STEP_IN_CELLS * view.extinction / cellsPerUnit;
   var position = start;
   var depth = 0.0;
   for (var stepIndex = 0u; stepIndex < stepCount; stepIndex++) {
@@ -19,7 +20,9 @@ fn opticalDepth(start: vec3f, direction: vec3f, size: vec3f) -> f32 {
     if (any(position < vec3f(-0.5)) || any(position > size - 0.5) || depth > MAX_OPTICAL_DEPTH) {
       break;
     }
-    depth += textureSampleLevel(scalars, linearSampler, (position + 0.5) / size, 0.0).x * depthPerSample;
+    let uv = (position + 0.5) / size;
+    let density = textureSampleLevel(scalars, linearSampler, uv, 0.0).x * boundaryFade(uv);
+    depth += density * depthPerSample;
   }
   return depth;
 }
@@ -33,7 +36,8 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
 
   let size = vec3f(textureDimensions(scalars));
   let position = vec3f(id) * 2.0 + 0.5;
-  let worldPosition = ((position + 0.5) / size * 2.0 - 1.0) * view.boxExtent;
+  let boxCenter = vec3f(0.0, view.boxCenterY, 0.0);
+  let worldPosition = boxCenter + ((position + 0.5) / size * 2.0 - 1.0) * view.boxExtent;
   let isLightBlocked = isOccludedByObstacles(worldPosition, view.lightDirection, OBSTACLE_SHADOW_MIN_T, OBSTACLE_SHADOW_MAX_T);
   let isSkyBlocked = isOccludedByObstacles(worldPosition, SKY_DIRECTION, OBSTACLE_SHADOW_MIN_T, OBSTACLE_SHADOW_MAX_T);
   let toLight = select(exp(-opticalDepth(position, view.lightDirection, size)), 0.0, isLightBlocked);

@@ -5,7 +5,7 @@ export const MIN_OBSTACLE_SIZE = 0.04;
 export const MAX_OBSTACLE_SIZE = 0.25;
 export const MIN_BOX_HALF_EXTENT = 0.025;
 export const MAX_BOX_HORIZONTAL_HALF_EXTENT = 0.75;
-export const MAX_BOX_VERTICAL_HALF_EXTENT = 0.5;
+export const MAX_BOX_VERTICAL_HALF_EXTENT = 1;
 export const OBSTACLE_SIZE_STEP = 0.005;
 export const DEFAULT_OBSTACLE_SIZE = 0.11;
 export const DEFAULT_BOX_HALF_EXTENTS: Vector = [
@@ -87,10 +87,10 @@ const rotateY = ([x, y, z]: Vector, angleInRadians: number): Vector => {
   return [cosine * x + sine * z, y, -sine * x + cosine * z];
 };
 
-const clampCoordinate = (value: number, extent: number, halfExtent: number) => {
+const clampCoordinate = (value: number, center: number, extent: number, halfExtent: number) => {
   const limit = Math.max(0, extent - halfExtent);
 
-  return Math.min(limit, Math.max(-limit, value));
+  return Math.min(center + limit, Math.max(center - limit, value));
 };
 
 const getBoundingHalfExtents = (
@@ -154,7 +154,7 @@ const intersectBox = (
   return entry;
 };
 
-export const createDefaultObstacles = (boxExtent: Vector): Obstacle[] => [
+export const createDefaultObstacles = (boxExtent: Vector, boxCenterY: number): Obstacle[] => [
   clampObstacleToDomain(
     {
       id: 1,
@@ -164,6 +164,7 @@ export const createDefaultObstacles = (boxExtent: Vector): Obstacle[] => [
       yawInRadians: 0,
     },
     boxExtent,
+    boxCenterY,
   ),
 ];
 
@@ -180,15 +181,24 @@ export const clampCenterToDomain = (
   center: Vector,
   obstacle: Obstacle,
   boxExtent: Vector,
+  boxCenterY: number,
 ): Vector => {
   const [cx, cy, cz] = center;
   const [ex, ey, ez] = boxExtent;
   const [hx, hy, hz] = getBoundingHalfExtents(obstacle);
 
-  return [clampCoordinate(cx, ex, hx), clampCoordinate(cy, ey, hy), clampCoordinate(cz, ez, hz)];
+  return [
+    clampCoordinate(cx, 0, ex, hx),
+    clampCoordinate(cy, boxCenterY, ey, hy),
+    clampCoordinate(cz, 0, ez, hz),
+  ];
 };
 
-export const clampObstacleToDomain = (obstacle: Obstacle, boxExtent: Vector): Obstacle => {
+export const clampObstacleToDomain = (
+  obstacle: Obstacle,
+  boxExtent: Vector,
+  boxCenterY: number,
+): Obstacle => {
   if (obstacle.kind === "sphere") {
     const clamped: SphereObstacle = {
       ...obstacle,
@@ -197,7 +207,7 @@ export const clampObstacleToDomain = (obstacle: Obstacle, boxExtent: Vector): Ob
 
     return {
       ...clamped,
-      center: clampCenterToDomain(clamped.center, clamped, boxExtent),
+      center: clampCenterToDomain(clamped.center, clamped, boxExtent, boxCenterY),
     };
   }
 
@@ -208,7 +218,7 @@ export const clampObstacleToDomain = (obstacle: Obstacle, boxExtent: Vector): Ob
 
   return {
     ...clamped,
-    center: clampCenterToDomain(clamped.center, clamped, boxExtent),
+    center: clampCenterToDomain(clamped.center, clamped, boxExtent, boxCenterY),
   };
 };
 
@@ -270,6 +280,7 @@ export const intersectPlane = (
 export const packObstacles = (
   obstacles: readonly ObstacleWithVelocity[],
   boxExtent: Vector,
+  boxCenterY: number,
   maybeSelectedId: number | undefined,
 ): ArrayBuffer => {
   const buffer = new ArrayBuffer(OBSTACLE_BUFFER_BYTE_SIZE);
@@ -285,6 +296,7 @@ export const packObstacles = (
   floats.set(boxExtent, 0);
   uints.set([visible.length], 3);
   ints.set([selectedIndex], 4);
+  floats.set([boxCenterY], 5);
 
   for (const [index, obstacle] of visible.entries()) {
     const base = FLOATS_PER_HEADER + index * FLOATS_PER_OBSTACLE;

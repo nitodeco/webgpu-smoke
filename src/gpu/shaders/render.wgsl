@@ -20,7 +20,7 @@ const SELECTION_COLOR = vec3f(0.95, 0.74, 0.42);
 const OBSTACLE_RAY_MIN_T = 1.0e-4;
 const OBSTACLE_SHADOW_BIAS = 1.0e-3;
 const OBSTACLE_MAX_T = 1.0e6;
-// Treat domain height (1 world unit) as 4 m and each concrete tile as 2 m x 2 m.
+// Treat 1 world unit as 4 m and each concrete tile as 2 m x 2 m.
 const FLOOR_TILES_PER_UNIT = 2.0;
 const FLOOR_DETAIL_SCALE = 0.61803399;
 const FLOOR_DETAIL_COS = 0.60181502;
@@ -75,8 +75,12 @@ fn interleavedGradientNoise(pixel: vec2f) -> f32 {
   return fract(52.9829189 * fract(dot(pixel, vec2f(0.06711056, 0.00583715))));
 }
 
+fn getBoxCenter() -> vec3f {
+  return vec3f(0.0, view.boxCenterY, 0.0);
+}
+
 fn toTextureCoordinate(position: vec3f) -> vec3f {
-  return (position + view.boxExtent) / (2.0 * view.boxExtent);
+  return (position - getBoxCenter() + view.boxExtent) / (2.0 * view.boxExtent);
 }
 
 fn hash21(cell: vec2f) -> f32 {
@@ -102,7 +106,8 @@ fn valueNoise2d(point: vec2f) -> f32 {
 
 fn background(origin: vec3f, rayVector: vec3f, direction: vec3f) -> vec3f {
   let sky = mix(SKY_BOTTOM, SKY_TOP, saturate(direction.y * 0.5 + 0.5));
-  let planeParameter = (-view.boxExtent.y - origin.y) / rayVector.y;
+  let floorY = view.boxCenterY - view.boxExtent.y;
+  let planeParameter = (floorY - origin.y) / rayVector.y;
   if (rayVector.y >= 0.0 || planeParameter <= 0.0) {
     return sky;
   }
@@ -161,7 +166,7 @@ fn background(origin: vec3f, rayVector: vec3f, direction: vec3f) -> vec3f {
   let roughnessDetail = textureSampleGrad(floorRoughness, floorSampler, uvDetail, dUvDetailDx, dUvDetailDy).r;
   let roughness = clamp(mix(roughnessPrimary, roughnessDetail, blendWeight), FLOOR_MIN_ROUGHNESS, 1.0);
 
-  let shadowRay = intersectBox(hit, view.lightDirection, view.boxExtent);
+  let shadowRay = intersectBox(hit - getBoxCenter(), view.lightDirection, view.boxExtent);
   var shadow = 1.0;
   if (shadowRay.y > max(shadowRay.x, 0.0)) {
     let entry = hit + view.lightDirection * max(shadowRay.x, 0.0);
@@ -213,7 +218,7 @@ fn shadeObstacle(
   if (isInsideBox) {
     lightSample = textureSampleLevel(light, linearSampler, sampleCoord, 0.0).xy;
   } else {
-    let shadowRay = intersectBox(lightSamplePos, view.lightDirection, view.boxExtent);
+    let shadowRay = intersectBox(lightSamplePos - getBoxCenter(), view.lightDirection, view.boxExtent);
     if (shadowRay.y > max(shadowRay.x, 0.0)) {
       let entry = lightSamplePos + view.lightDirection * max(shadowRay.x, 0.0);
       lightSample.x = textureSampleLevel(light, linearSampler, toTextureCoordinate(entry), 0.0).x;
@@ -262,10 +267,11 @@ fn fragmentMain(input: Varyings) -> @location(0) vec4f {
   let origin = view.cameraPosition;
   let size = vec3f(textureDimensions(scalars));
   let cellsPerUnit = size.y / (2.0 * view.boxExtent.y);
-  let floorDistance = (-view.boxExtent.y - origin.y) / direction.y;
+  let floorY = view.boxCenterY - view.boxExtent.y;
+  let floorDistance = (floorY - origin.y) / direction.y;
   let obstacleMaxT = select(OBSTACLE_MAX_T, floorDistance, direction.y < 0.0 && floorDistance > 0.0);
   let obstacleHit = intersectObstacles(origin, direction, OBSTACLE_RAY_MIN_T, obstacleMaxT);
-  let span = intersectBox(origin, direction, view.boxExtent);
+  let span = intersectBox(origin - getBoxCenter(), direction, view.boxExtent);
 
   var surfaceColor = vec3f(0.0);
   var marchEnd = span.y;
@@ -288,7 +294,7 @@ fn fragmentMain(input: Varyings) -> @location(0) vec4f {
   }
 
   let stepLength = view.stepSize / cellsPerUnit;
-  let depthPerUnitDensity = view.extinction / size.y * view.stepSize;
+  let depthPerUnitDensity = view.extinction * stepLength;
   let phase = henyeyGreenstein(dot(direction, view.lightDirection), PHASE_ASYMMETRY);
   let keyLight = LIGHT_COLOR * view.lightIntensity * phase;
   let ambient = SKY_COLOR / (4.0 * PI);
@@ -305,7 +311,9 @@ fn fragmentMain(input: Varyings) -> @location(0) vec4f {
     let step = min(stepLength, marchEnd - distanceAlong);
     let stepFraction = step / stepLength;
     let coordinate = toTextureCoordinate(origin + direction * distanceAlong);
-    let smoke = textureSampleLevel(scalars, linearSampler, coordinate, 0.0);
+    let fade = boundaryFade(coordinate);
+    let rawSmoke = textureSampleLevel(scalars, linearSampler, coordinate, 0.0);
+    let smoke = rawSmoke * fade;
     let emission = incandescence(smoke.y) * view.glow * step;
     radiance += transmittance * emission;
     if (smoke.x < EMPTY_DENSITY) {

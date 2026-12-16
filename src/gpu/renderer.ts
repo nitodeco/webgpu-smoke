@@ -21,6 +21,7 @@ export type ViewParams = {
   glow: number;
   stepSize: number;
   boxExtent: Vector;
+  boxCenterY: number;
   noiseOffset: number;
   resolution: readonly [number, number];
 };
@@ -81,7 +82,7 @@ const packView = (params: ViewParams) =>
     ...params.boxExtent,
     params.noiseOffset,
     ...params.resolution,
-    0,
+    params.boxCenterY,
     0,
   ]);
 

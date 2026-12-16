@@ -1,5 +1,5 @@
-export const MIN_AUTO_RESOLUTION = 32;
-export const MAX_AUTO_RESOLUTION = 256;
+export const MIN_AUTO_RESOLUTION = 48;
+export const MAX_AUTO_RESOLUTION = 192;
 export const AUTO_RESOLUTION_STEP = 16;
 export const INITIAL_AUTO_RESOLUTION = 64;
 

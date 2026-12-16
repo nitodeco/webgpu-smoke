@@ -12,8 +12,21 @@ struct View {
   boxExtent: vec3f,
   noiseOffset: f32,
   resolution: vec2f,
+  boxCenterY: f32,
+  _pad0: f32,
 }
 
 const LIGHT_STEP_IN_CELLS = 1.5;
 const MAX_OPTICAL_DEPTH = 8.0;
 const SKY_DIRECTION = vec3f(0.0, 1.0, 0.0);
+const TOP_FADE_FRACTION = 0.2;
+const SIDE_FADE_FRACTION = 0.08;
+
+fn boundaryFade(uv: vec3f) -> f32 {
+  let topFade = smoothstep(0.0, TOP_FADE_FRACTION, 1.0 - uv.y);
+  let sideFadeX = smoothstep(0.0, SIDE_FADE_FRACTION, uv.x)
+    * smoothstep(0.0, SIDE_FADE_FRACTION, 1.0 - uv.x);
+  let sideFadeZ = smoothstep(0.0, SIDE_FADE_FRACTION, uv.z)
+    * smoothstep(0.0, SIDE_FADE_FRACTION, 1.0 - uv.z);
+  return topFade * sideFadeX * sideFadeZ;
+}

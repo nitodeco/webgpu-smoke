@@ -12,6 +12,7 @@ struct Params {
   emitterVelocity: vec3f,
   emitterDensity: f32,
   emitterTemperature: f32,
+  cellsPerUnit: f32,
 }
 
 const WORKGROUP_SIZE = 4;
@@ -36,15 +37,15 @@ fn sanitizeVec3(value: vec3f, limit: f32) -> vec3f {
   );
 }
 
-fn characteristicSpeed(params: Params, height: f32) -> f32 {
+fn characteristicSpeed(params: Params, cellsPerUnit: f32) -> f32 {
   let emitterSpeed = length(params.emitterVelocity);
   let thermalLift = max(params.emitterTemperature, params.densityWeight * params.emitterDensity);
-  let buoyancySpeed = sqrt(max(2.0 * abs(params.buoyancy) * max(thermalLift, 0.25) * height, 0.0));
-  return max(max(emitterSpeed, buoyancySpeed), MIN_SPEED_HEIGHT_RATIO * height);
+  let buoyancySpeed = sqrt(max(2.0 * abs(params.buoyancy) * max(thermalLift, 0.25) * cellsPerUnit, 0.0));
+  return max(max(emitterSpeed, buoyancySpeed), MIN_SPEED_HEIGHT_RATIO * cellsPerUnit);
 }
 
-fn maxAllowedSpeed(params: Params, height: f32) -> f32 {
-  return min(MAX_SPEED_MULTIPLIER * characteristicSpeed(params, height), MAX_VELOCITY);
+fn maxAllowedSpeed(params: Params, cellsPerUnit: f32) -> f32 {
+  return min(MAX_SPEED_MULTIPLIER * characteristicSpeed(params, cellsPerUnit), MAX_VELOCITY);
 }
 
 fn axis(index: u32) -> vec3i {

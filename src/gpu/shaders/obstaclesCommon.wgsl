@@ -16,7 +16,7 @@ struct ObstacleData {
   boxExtent: vec3f,
   count: u32,
   selectedIndex: i32,
-  _pad0: u32,
+  boxCenterY: f32,
   _pad1: u32,
   _pad2: u32,
   items: array<Obstacle, 16>,

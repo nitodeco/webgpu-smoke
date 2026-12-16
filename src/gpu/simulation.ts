@@ -26,6 +26,7 @@ export type SimulationParams = {
   emitterVelocity: readonly [number, number, number];
   emitterDensity: number;
   emitterTemperature: number;
+  cellsPerUnit: number;
 };
 
 export type Simulation = {
@@ -37,6 +38,7 @@ export type Simulation = {
   writeObstacles: (
     obstacles: readonly ObstacleWithVelocity[],
     boxExtent: Vector,
+    boxCenterY: number,
     maybeSelectedId: number | undefined,
   ) => void;
   encodeStep: (pass: GPUComputePassEncoder, stateIndex: 0 | 1, pressureCycles: number) => void;
@@ -139,6 +141,7 @@ const packParams = (params: SimulationParams): ArrayBuffer => {
       ...params.emitterVelocity,
       params.emitterDensity,
       params.emitterTemperature,
+      params.cellsPerUnit,
     ],
     1,
   );
@@ -397,11 +400,11 @@ export const createSimulation = (device: GPUDevice, size: GridSize): Simulation 
     writeParams: (values) => {
       device.queue.writeBuffer(paramsBuffer, 0, packParams(values));
     },
-    writeObstacles: (items, boxExtent, maybeSelectedId) => {
+    writeObstacles: (items, boxExtent, boxCenterY, maybeSelectedId) => {
       device.queue.writeBuffer(
         obstaclesBuffer,
         0,
-        packObstacles(items, boxExtent, maybeSelectedId),
+        packObstacles(items, boxExtent, boxCenterY, maybeSelectedId),
       );
     },
     encodeStep: (pass, stateIndex, pressureCycles) => {

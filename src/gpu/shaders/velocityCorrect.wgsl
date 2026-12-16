@@ -6,7 +6,9 @@
 @group(0) @binding(5) var forces: texture_3d<f32>;
 @group(0) @binding(6) var output: texture_storage_3d<rgba16float, write>;
 
-const SPONGE_WIDTH_IN_CELLS = 4.0;
+const MIN_SPONGE_WIDTH_IN_CELLS = 2.0;
+const SIDE_SPONGE_FRACTION = 0.06;
+const TOP_SPONGE_FRACTION = 0.05;
 const TOP_SPONGE_RATE_PER_SECOND = 8.0;
 const SIDE_TANGENTIAL_SPONGE_RATE = 4.0;
 const SIDE_INFLOW_SPONGE_RATE = 2.0;
@@ -17,11 +19,13 @@ const EXCESS_SPEED_DAMPING = 4.0;
 // smoke exits freely through the sides and ceiling, while backflow and boundary-tangential swirl
 // are attenuated to prevent ceiling roll-up and open-boundary backflow instability.
 fn spongeDamping(position: vec3f, size: vec3f, component: u32, velocityValue: f32, dt: f32) -> f32 {
-  let lowX = saturate(1.0 - (position.x + 0.5) / SPONGE_WIDTH_IN_CELLS);
-  let highX = saturate(1.0 - (size.x - 0.5 - position.x) / SPONGE_WIDTH_IN_CELLS);
-  let lowZ = saturate(1.0 - (position.z + 0.5) / SPONGE_WIDTH_IN_CELLS);
-  let highZ = saturate(1.0 - (size.z - 0.5 - position.z) / SPONGE_WIDTH_IN_CELLS);
-  let topDepth = saturate(1.0 - (size.y - 0.5 - position.y) / SPONGE_WIDTH_IN_CELLS);
+  let sideWidth = max(MIN_SPONGE_WIDTH_IN_CELLS, min(size.x, size.z) * SIDE_SPONGE_FRACTION);
+  let topWidth = max(MIN_SPONGE_WIDTH_IN_CELLS, size.y * TOP_SPONGE_FRACTION);
+  let lowX = saturate(1.0 - (position.x + 0.5) / sideWidth);
+  let highX = saturate(1.0 - (size.x - 0.5 - position.x) / sideWidth);
+  let lowZ = saturate(1.0 - (position.z + 0.5) / sideWidth);
+  let highZ = saturate(1.0 - (size.z - 0.5 - position.z) / sideWidth);
+  let topDepth = saturate(1.0 - (size.y - 0.5 - position.y) / topWidth);
 
   var rate = 0.0;
   if (component == 0u) {
@@ -78,8 +82,8 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   let size = textureDimensions(centered);
   let sizeInt = vec3i(size);
   let sizeFloat = vec3f(size);
-  let speedScale = characteristicSpeed(params, sizeFloat.y);
-  let maxSpeed = maxAllowedSpeed(params, sizeFloat.y);
+  let speedScale = characteristicSpeed(params, params.cellsPerUnit);
+  let maxSpeed = maxAllowedSpeed(params, params.cellsPerUnit);
   let texel = vec3i(id);
   let original = textureLoad(velocity, texel, 0);
   let predicted = textureLoad(forward, texel, 0);

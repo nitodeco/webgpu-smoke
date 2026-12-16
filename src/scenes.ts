@@ -43,7 +43,6 @@ const EMITTER_WALL_MARGIN_IN_CELLS = 1;
 const EMITTER_WOBBLE = 0.2;
 const EMITTER_WOBBLE_FREQUENCIES = [0.9, 0.63] as const;
 const DEFAULT_EMITTER_DIRECTION: Vector = [0, 1, 0];
-const HALF_DOMAIN_HEIGHT = 0.5;
 
 const normalizeVector = ([x, y, z]: Vector): Vector => {
   const length = Math.hypot(x, y, z) || 1;
@@ -207,9 +206,13 @@ export const getSceneById = (sceneId: SceneId): SceneDefinition => SCENE_BY_ID[s
 
 export const isSceneId = (value: string): value is SceneId => value in SCENE_BY_ID;
 
-export const createSceneObstacles = (scene: SceneDefinition, boxExtent: Vector): Obstacle[] =>
+export const createSceneObstacles = (
+  scene: SceneDefinition,
+  boxExtent: Vector,
+  boxCenterY: number,
+): Obstacle[] =>
   scene.obstacles.map((obstacle, index) =>
-    clampObstacleToDomain({ ...obstacle, id: index + 1 }, boxExtent),
+    clampObstacleToDomain({ ...obstacle, id: index + 1 }, boxExtent, boxCenterY),
   );
 
 export const getSceneSettings = (scene: SceneDefinition, currentSettings: Settings): Settings => ({
@@ -222,11 +225,13 @@ export const getSceneSettings = (scene: SceneDefinition, currentSettings: Settin
 export const getSceneEmitterParams = (
   scene: SceneDefinition,
   [width, height, depth]: GridSize,
+  cellsPerUnit: number,
+  floorHeight: number,
   settings: Settings,
   timeInSeconds: number,
 ): { emitterPosition: Vector; emitterVelocity: Vector } => {
-  const emitterRadius = settings.emitterRadius * height;
-  const emitterSpeed = settings.emitterSpeed * height;
+  const emitterRadius = settings.emitterRadius * cellsPerUnit;
+  const emitterSpeed = settings.emitterSpeed * cellsPerUnit;
   const [wobbleX, wobbleZ] = EMITTER_WOBBLE_FREQUENCIES;
   const minFloorY = emitterRadius + EMITTER_FLOOR_GAP_IN_CELLS;
   const margin = emitterRadius + EMITTER_WALL_MARGIN_IN_CELLS;
@@ -236,9 +241,9 @@ export const getSceneEmitterParams = (
         const [worldX, worldY, worldZ] = maybeWorldPosition;
 
         return [
-          clampGridCoordinate(width / 2 + worldX * height, margin, width - margin),
-          clampGridCoordinate((worldY + HALF_DOMAIN_HEIGHT) * height, minFloorY, height - margin),
-          clampGridCoordinate(depth / 2 + worldZ * height, margin, depth - margin),
+          clampGridCoordinate(width / 2 + worldX * cellsPerUnit, margin, width - margin),
+          clampGridCoordinate((worldY - floorHeight) * cellsPerUnit, minFloorY, height - margin),
+          clampGridCoordinate(depth / 2 + worldZ * cellsPerUnit, margin, depth - margin),
         ];
       })()
     : [width / 2, minFloorY, depth / 2];

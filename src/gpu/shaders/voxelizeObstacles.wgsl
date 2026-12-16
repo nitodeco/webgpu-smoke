@@ -16,7 +16,8 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
 
   let sizeFloat = vec3f(size);
   let extent = max(obstacles.boxExtent, vec3f(1.0e-6));
-  let worldPosition = ((vec3f(id) + 0.5) / sizeFloat * 2.0 - 1.0) * extent;
+  let boxCenter = vec3f(0.0, obstacles.boxCenterY, 0.0);
+  let worldPosition = boxCenter + ((vec3f(id) + 0.5) / sizeFloat * 2.0 - 1.0) * extent;
   let worldToGrid = sizeFloat / (2.0 * extent);
 
   var minDistance = 1.0e6;

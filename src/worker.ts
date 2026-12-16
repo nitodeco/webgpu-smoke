@@ -106,11 +106,13 @@ type MessageByType = { [Message in MainMessage as Message["type"]]: Message };
 
 type Handlers = { [Type in keyof MessageByType]: (message: MessageByType[Type]) => void };
 
-const WIDTH_TO_HEIGHT_RATIO = 1.5;
+const DOMAIN_WIDTH_IN_UNITS = 1.5;
+const HEIGHT_TO_WIDTH_RATIO = 2;
+const VORTICITY_REFERENCE_CELLS_PER_UNIT = 64;
 const MAX_STEP_IN_SECONDS = 1 / 30;
 const MAX_SUBSTEP_IN_SECONDS = 1 / 40;
 const MAX_SUBSTEPS = 4;
-const TARGET_CFL_IN_HEIGHTS = 0.08;
+const TARGET_CFL_IN_UNITS = 0.08;
 const MIN_THERMAL_LIFT = 0.25;
 const STATS_INTERVAL_IN_MS = 500;
 const MS_PER_SECOND = 1_000;
@@ -119,9 +121,9 @@ const FIELD_OF_VIEW_IN_RADIANS = Math.PI / 4;
 const ORBIT_RADIANS_PER_PIXEL = 0.005;
 const ZOOM_PER_WHEEL_UNIT = 0.001;
 const MIN_DISTANCE = 1;
-const MAX_DISTANCE = 9;
+const MAX_DISTANCE = 12;
 const MAX_ELEVATION_IN_RADIANS = 1.5;
-const CAMERA_TARGET: Vector = [0, 0, 0];
+const CAMERA_TARGET: Vector = [0, 0.45, 0];
 const FLOOR_HEIGHT = -1 / 2;
 const CAMERA_FLOOR_CLEARANCE = 0.05;
 const NOISE_PERIOD_IN_FRAMES = 64;
@@ -139,7 +141,7 @@ const state: WorkerState = {
   maybeEngine: undefined,
   maybeCanvas: undefined,
   maybeSettings: undefined,
-  orbit: { azimuth: 0.7, elevation: 0.28, distance: 3.2 },
+  orbit: { azimuth: 0.7, elevation: 0.16, distance: 3.6 },
   displaySize: [1, 1],
   stateIndex: 0,
   frame: 0,
@@ -173,11 +175,16 @@ const postObstacles = () => {
   });
 };
 
-const getBoxExtent = ([width, height, depth]: GridSize): Vector => [
-  width / height / 2,
-  1 / 2,
-  depth / height / 2,
-];
+const getCellsPerUnit = ([width]: GridSize): number => width / DOMAIN_WIDTH_IN_UNITS;
+
+const getBoxExtent = (size: GridSize): Vector => {
+  const [width, height, depth] = size;
+  const cellsPerUnit = getCellsPerUnit(size);
+
+  return [width / cellsPerUnit / 2, height / cellsPerUnit / 2, depth / cellsPerUnit / 2];
+};
+
+const getBoxCenterY = ([, halfHeight]: Vector): number => FLOOR_HEIGHT + halfHeight;
 
 const clampVelocity = ([vx, vy, vz]: Vector): Vector => {
   const speed = Math.hypot(vx, vy, vz);
@@ -259,9 +266,9 @@ const computeObstaclesWithVelocity = (
 };
 
 const getGridSize = (resolution: number): GridSize => [
-  resolution * WIDTH_TO_HEIGHT_RATIO,
   resolution,
-  resolution * WIDTH_TO_HEIGHT_RATIO,
+  resolution * HEIGHT_TO_WIDTH_RATIO,
+  resolution,
 ];
 
 const getSubstepCount = (settings: Settings, dtInSeconds: number): number => {
@@ -270,10 +277,10 @@ const getSubstepCount = (settings: Settings, dtInSeconds: number): number => {
     settings.densityWeight,
     MIN_THERMAL_LIFT,
   );
-  const buoyancySpeedInHeightsPerSecond = Math.sqrt(2 * settings.buoyancy * thermalLift);
-  const speedInHeightsPerSecond = Math.max(settings.emitterSpeed, buoyancySpeedInHeightsPerSecond);
+  const buoyancySpeedInUnitsPerSecond = Math.sqrt(2 * settings.buoyancy * thermalLift);
+  const speedInUnitsPerSecond = Math.max(settings.emitterSpeed, buoyancySpeedInUnitsPerSecond);
   const byTime = Math.ceil(dtInSeconds / MAX_SUBSTEP_IN_SECONDS);
-  const byCfl = Math.ceil((dtInSeconds * speedInHeightsPerSecond) / TARGET_CFL_IN_HEIGHTS);
+  const byCfl = Math.ceil((dtInSeconds * speedInUnitsPerSecond) / TARGET_CFL_IN_UNITS);
 
   return Math.min(MAX_SUBSTEPS, Math.max(1, byTime, byCfl));
 };
@@ -397,13 +404,16 @@ const writeUniforms = (
   frameDtInSeconds: number,
   isStepping: boolean,
 ) => {
-  const [, height] = engine.simulation.size;
+  const cellsPerUnit = getCellsPerUnit(engine.simulation.size);
   const boxExtent = getBoxExtent(engine.simulation.size);
-  const emitterRadius = settings.emitterRadius * height;
+  const boxCenterY = getBoxCenterY(boxExtent);
+  const emitterRadius = settings.emitterRadius * cellsPerUnit;
   const activeScene = getSceneById(state.activeSceneId);
   const { emitterPosition, emitterVelocity } = getSceneEmitterParams(
     activeScene,
     engine.simulation.size,
+    cellsPerUnit,
+    FLOOR_HEIGHT,
     settings,
     state.timeInSeconds,
   );
@@ -412,8 +422,8 @@ const writeUniforms = (
     frame: state.frame,
     dt: substepDtInSeconds,
     time: state.timeInSeconds,
-    vorticity: settings.vorticity,
-    buoyancy: settings.buoyancy * height,
+    vorticity: (settings.vorticity * cellsPerUnit) / VORTICITY_REFERENCE_CELLS_PER_UNIT,
+    buoyancy: settings.buoyancy * cellsPerUnit,
     densityWeight: settings.densityWeight,
     densityDecay: settings.densityDecay,
     temperatureDecay: settings.cooling,
@@ -422,11 +432,13 @@ const writeUniforms = (
     emitterVelocity,
     emitterDensity: 1,
     emitterTemperature: settings.emitterTemperature,
+    cellsPerUnit,
   });
 
   engine.simulation.writeObstacles(
     computeObstaclesWithVelocity(frameDtInSeconds, isStepping),
     boxExtent,
+    boxCenterY,
     state.maybeSelectedObstacleId,
   );
 
@@ -448,6 +460,7 @@ const writeUniforms = (
     glow: settings.glow,
     stepSize: settings.stepSize,
     boxExtent,
+    boxCenterY,
     noiseOffset: state.frame % NOISE_PERIOD_IN_FRAMES,
     resolution: [canvas.width, canvas.height],
   });
@@ -660,7 +673,11 @@ const initialize = async ({ canvas, settings, width, height }: MessageByType["in
   );
   void loadAndApplyFloorTextures(device);
   const initialBoxExtent = getBoxExtent(state.maybeEngine.simulation.size);
-  state.obstacles = createSceneObstacles(getSceneById(state.activeSceneId), initialBoxExtent);
+  state.obstacles = createSceneObstacles(
+    getSceneById(state.activeSceneId),
+    initialBoxExtent,
+    getBoxCenterY(initialBoxExtent),
+  );
   state.nextObstacleId = state.obstacles.length + 1;
   state.maybeSelectedObstacleId = state.obstacles.at(0)?.id;
   postObstacles();
@@ -670,7 +687,7 @@ const initialize = async ({ canvas, settings, width, height }: MessageByType["in
 const clampElevation = (elevation: number, distance: number) => {
   const [, targetY] = CAMERA_TARGET;
   const minElevationInRadians = Math.asin(
-    Math.max(-1, (FLOOR_HEIGHT + CAMERA_FLOOR_CLEARANCE - targetY) / distance),
+    Math.min(1, Math.max(-1, (FLOOR_HEIGHT + CAMERA_FLOOR_CLEARANCE - targetY) / distance)),
   );
 
   return Math.min(MAX_ELEVATION_IN_RADIANS, Math.max(minElevationInRadians, elevation));
@@ -788,10 +805,12 @@ const HANDLERS: Handlers = {
     const targetCenter: Vector = maybeDrag.isVertical
       ? [cx, hitY + oy, cz]
       : [hitX + ox, cy, hitZ + oz];
+    const boxExtent = getBoxExtent(maybeEngine.simulation.size);
     const clampedCenter = clampCenterToDomain(
       targetCenter,
       maybeObstacle,
-      getBoxExtent(maybeEngine.simulation.size),
+      boxExtent,
+      getBoxCenterY(boxExtent),
     );
     state.obstacles = state.obstacles.map((obstacle) =>
       obstacle.id === maybeObstacle.id ? { ...obstacle, center: clampedCenter } : obstacle,
@@ -828,7 +847,7 @@ const HANDLERS: Handlers = {
       kind === "sphere"
         ? { id, kind: "sphere", center, size: DEFAULT_OBSTACLE_SIZE, yawInRadians: 0 }
         : { id, kind: "box", center, halfExtents: DEFAULT_BOX_HALF_EXTENTS, yawInRadians: 0 };
-    const obstacle = clampObstacleToDomain(newObstacle, boxExtent);
+    const obstacle = clampObstacleToDomain(newObstacle, boxExtent, getBoxCenterY(boxExtent));
     state.obstacles = [...state.obstacles, obstacle];
     state.maybeSelectedObstacleId = id;
     postObstacles();
@@ -877,7 +896,7 @@ const HANDLERS: Handlers = {
               yawInRadians: yawInRadians ?? obstacle.yawInRadians,
             };
 
-      return clampObstacleToDomain(updated, boxExtent);
+      return clampObstacleToDomain(updated, boxExtent, getBoxCenterY(boxExtent));
     });
     postObstacles();
   },
@@ -891,7 +910,11 @@ const HANDLERS: Handlers = {
     }
 
     const boxExtent = getBoxExtent(state.maybeEngine.simulation.size);
-    state.obstacles = createSceneObstacles(getSceneById(sceneId), boxExtent);
+    state.obstacles = createSceneObstacles(
+      getSceneById(sceneId),
+      boxExtent,
+      getBoxCenterY(boxExtent),
+    );
     state.nextObstacleId = state.obstacles.length + 1;
     state.maybeSelectedObstacleId =
       state.obstacles.length === 1 ? state.obstacles.at(0)?.id : undefined;
