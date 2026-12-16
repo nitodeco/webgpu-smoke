@@ -4,6 +4,9 @@
 @group(0) @binding(3) var forces: texture_storage_3d<rgba16float, write>;
 
 const CONFINEMENT_FADE_IN_CELLS = 4.0;
+const CONFINEMENT_SMOKE_SCALE = 8.0;
+const CONFINEMENT_CURL_RATIO = 0.25;
+const MAX_CONFINEMENT_RATE = 4.0;
 
 fn magnitude(cell: vec3i, size: vec3i) -> f32 {
   return textureLoad(curl, clamp(cell, vec3i(0), size - 1), 0).w;
@@ -25,8 +28,18 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   let normal = gradient / (length(gradient) + 1.0e-5);
   let distanceToBoundary = f32(min(min(cell, size - 1 - cell).x, min(min(cell, size - 1 - cell).y, min(cell, size - 1 - cell).z)));
   let boundaryFade = saturate(distanceToBoundary / CONFINEMENT_FADE_IN_CELLS);
-  let confinement = params.vorticity * boundaryFade * cross(normal, textureLoad(curl, cell, 0).xyz);
   let smoke = textureLoad(scalars, cell, 0);
+  let smokeFade = saturate((smoke.x + smoke.y) * CONFINEMENT_SMOKE_SCALE);
+  let vorticitySample = textureLoad(curl, cell, 0);
+  let speedScale = characteristicSpeed(params, f32(size.y));
+  let curlReference = max(CONFINEMENT_CURL_RATIO * speedScale, 1.0);
+  let curlRatio = vorticitySample.w / curlReference;
+  // Attenuate confinement on grid-scale spikes and softly cap total acceleration.
+  let curlFade = 1.0 / (1.0 + curlRatio * curlRatio);
+  let rawConfinement = params.vorticity * boundaryFade * smokeFade * curlFade * cross(normal, vorticitySample.xyz);
+  let rawMagnitude = length(rawConfinement);
+  let maxAcceleration = MAX_CONFINEMENT_RATE * speedScale;
+  let confinement = rawConfinement * (maxAcceleration / (maxAcceleration + rawMagnitude));
   let lift = params.buoyancy * (smoke.y - params.densityWeight * smoke.x);
-  textureStore(forces, cell, vec4f(confinement + vec3f(0.0, lift, 0.0), 0.0));
+  textureStore(forces, cell, vec4f(sanitizeVec3(confinement + vec3f(0.0, lift, 0.0), MAX_HALF_FLOAT), 0.0));
 }

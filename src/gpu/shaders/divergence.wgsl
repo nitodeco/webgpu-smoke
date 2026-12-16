@@ -15,5 +15,5 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     textureLoad(velocity, cell + axis(2u), 0).z,
   );
   let delta = high - low;
-  textureStore(divergence, cell, vec4f(delta.x + delta.y + delta.z, 0.0, 0.0, 0.0));
+  textureStore(divergence, cell, vec4f(sanitize(delta.x + delta.y + delta.z, MAX_PRESSURE), 0.0, 0.0, 0.0));
 }

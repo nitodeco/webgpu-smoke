@@ -15,5 +15,5 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
 
   let neighbors = gatherNeighbors(cell, size);
   let value = (neighbors.x - level.cellSizeSquared * textureLoad(rhs, cell).x) / neighbors.y;
-  textureStore(pressure, cell, vec4f(value, 0.0, 0.0, 0.0));
+  textureStore(pressure, cell, vec4f(sanitize(value, MAX_PRESSURE), 0.0, 0.0, 0.0));
 }

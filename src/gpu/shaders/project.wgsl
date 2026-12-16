@@ -19,7 +19,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   for (var component = 0u; component < 3u; component++) {
     if (isFace(id, component, size) && !isWallFace(id, component)) {
       let gradient = loadPressure(texel, vec3i(size)) - loadPressure(texel - axis(component), vec3i(size));
-      result[component] = current[component] - gradient;
+      result[component] = sanitize(current[component] - gradient, MAX_VELOCITY);
     }
   }
   textureStore(output, texel, result);

@@ -19,10 +19,13 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   let up = load(cell + axis(1u), size);
   let back = load(cell - axis(2u), size);
   let front = load(cell + axis(2u), size);
-  let vorticity = 0.5 * vec3f(
-    (up.z - down.z) - (front.y - back.y),
-    (front.x - back.x) - (right.z - left.z),
-    (right.y - left.y) - (up.x - down.x),
+  let vorticity = sanitizeVec3(
+    0.5 * vec3f(
+      (up.z - down.z) - (front.y - back.y),
+      (front.x - back.x) - (right.z - left.z),
+      (right.y - left.y) - (up.x - down.x),
+    ),
+    MAX_HALF_FLOAT,
   );
-  textureStore(curl, cell, vec4f(vorticity, length(vorticity)));
+  textureStore(curl, cell, vec4f(vorticity, sanitize(length(vorticity), MAX_HALF_FLOAT)));
 }

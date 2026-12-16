@@ -28,5 +28,9 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     limited.y * exp(-params.temperatureDecay * params.dt),
     params.emitterTemperature * falloff * jitter,
   );
-  textureStore(output, cell, vec4f(max(density, 0.0), temperature, 0.0, 0.0));
+  textureStore(
+    output,
+    cell,
+    vec4f(max(sanitize(density, MAX_SCALAR), 0.0), max(sanitize(temperature, MAX_SCALAR), 0.0), 0.0, 0.0),
+  );
 }

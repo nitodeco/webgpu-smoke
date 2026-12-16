@@ -23,5 +23,6 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     correction += factors.x * factors.y * factors.z * loadCoarse(base + offset, coarseSize);
   }
   let cell = vec3i(id);
-  textureStore(pressure, cell, vec4f(textureLoad(pressure, cell).x + correction, 0.0, 0.0, 0.0));
+  let updated = sanitize(textureLoad(pressure, cell).x + correction, MAX_PRESSURE);
+  textureStore(pressure, cell, vec4f(updated, 0.0, 0.0, 0.0));
 }

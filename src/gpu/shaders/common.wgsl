@@ -15,6 +15,37 @@ struct Params {
 }
 
 const WORKGROUP_SIZE = 4;
+const MAX_HALF_FLOAT = 32768.0;
+const MAX_VELOCITY = 4096.0;
+const MAX_PRESSURE = 1.0e6;
+const MAX_SCALAR = 16.0;
+const MIN_SPEED_HEIGHT_RATIO = 0.25;
+const MAX_SPEED_MULTIPLIER = 2.5;
+const FLOAT_EXPONENT_MASK = 0x7f800000u;
+
+fn sanitize(value: f32, limit: f32) -> f32 {
+  let isFinite = (bitcast<u32>(value) & FLOAT_EXPONENT_MASK) != FLOAT_EXPONENT_MASK;
+  return select(0.0, clamp(value, -limit, limit), isFinite);
+}
+
+fn sanitizeVec3(value: vec3f, limit: f32) -> vec3f {
+  return vec3f(
+    sanitize(value.x, limit),
+    sanitize(value.y, limit),
+    sanitize(value.z, limit),
+  );
+}
+
+fn characteristicSpeed(params: Params, height: f32) -> f32 {
+  let emitterSpeed = length(params.emitterVelocity);
+  let thermalLift = max(params.emitterTemperature, params.densityWeight * params.emitterDensity);
+  let buoyancySpeed = sqrt(max(2.0 * abs(params.buoyancy) * max(thermalLift, 0.25) * height, 0.0));
+  return max(max(emitterSpeed, buoyancySpeed), MIN_SPEED_HEIGHT_RATIO * height);
+}
+
+fn maxAllowedSpeed(params: Params, height: f32) -> f32 {
+  return min(MAX_SPEED_MULTIPLIER * characteristicSpeed(params, height), MAX_VELOCITY);
+}
 
 fn axis(index: u32) -> vec3i {
   return vec3i(i32(index == 0u), i32(index == 1u), i32(index == 2u));
