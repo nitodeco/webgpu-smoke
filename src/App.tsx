@@ -14,24 +14,10 @@ const formatStats = (maybeStats: Stats | undefined) => {
     return "Starting…";
   }
 
-  const stats = maybeStats;
-  const gpuTime =
-    stats.maybeGpuTimeInMs === undefined ? "" : ` · GPU ${stats.maybeGpuTimeInMs.toFixed(1)} ms`;
+  const { framesPerSecond, maybeGpuTimeInMs, cellCount } = maybeStats;
+  const gpuTime = maybeGpuTimeInMs === undefined ? "" : ` · GPU ${maybeGpuTimeInMs.toFixed(1)} ms`;
 
-  return `${stats.framesPerSecond.toFixed(0)} fps${gpuTime} · ${(stats.cellCount / MEGA).toFixed(2)}M cells`;
-};
-
-const getDevicePixelSize = (entry: ResizeObserverEntry): [number, number] => {
-  const [maybeDeviceSize] = entry.devicePixelContentBoxSize;
-
-  if (maybeDeviceSize) {
-    return [maybeDeviceSize.inlineSize, maybeDeviceSize.blockSize];
-  }
-
-  return [
-    Math.round(entry.contentRect.width * devicePixelRatio),
-    Math.round(entry.contentRect.height * devicePixelRatio),
-  ];
+  return `${framesPerSecond.toFixed(0)} fps${gpuTime} · ${(cellCount / MEGA).toFixed(2)}M cells`;
 };
 
 const worker = new Worker(new URL("worker.ts", import.meta.url), { type: "module" });
@@ -44,8 +30,11 @@ const attachCanvas = (canvas: HTMLCanvasElement, settings: Settings) => {
   const offscreen = canvas.transferControlToOffscreen();
   const observer = new ResizeObserver(([maybeEntry]) => {
     if (maybeEntry) {
-      const [width, height] = getDevicePixelSize(maybeEntry);
-      send({ type: "resize", width, height });
+      send({
+        type: "resize",
+        width: maybeEntry.contentRect.width,
+        height: maybeEntry.contentRect.height,
+      });
     }
   });
   observer.observe(canvas);
@@ -113,9 +102,7 @@ export const App = () => {
       />
       <aside class="panel">
         <h1>WebGPU Smoke</h1>
-        <div class="stats">
-{formatStats(maybeStats())}
-        </div>
+        <div class="stats">{formatStats(maybeStats())}</div>
         <h2>Grid</h2>
         <div class="row">
           <For each={RESOLUTIONS}>

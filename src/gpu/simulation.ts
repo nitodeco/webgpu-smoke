@@ -45,7 +45,7 @@ const LEVEL_BYTE_SIZE = 16;
 const MIN_COARSE_DIMENSION = 4;
 const PRE_SMOOTHING_SWEEPS = 2;
 const POST_SMOOTHING_SWEEPS = 2;
-const COARSEST_SWEEPS = 24;
+const COARSEST_SWEEPS = 8;
 const SIMULATION_HEADER = `${getShaderSource("common")}\n${getShaderSource("scalarsSample")}\n${getShaderSource("velocitySample")}\n${getShaderSource("pressureCommon")}`;
 
 const getLevelSizes = (size: GridSize): GridSize[] => {

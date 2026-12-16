@@ -37,7 +37,7 @@ export type SliderDefinition = {
 };
 
 export const DEFAULT_SETTINGS: Settings = {
-  resolution: 128,
+  resolution: 96,
   isPaused: false,
   pressureCycles: 2,
   timeScale: 1,
@@ -88,7 +88,7 @@ export const SLIDER_GROUPS: ReadonlyArray<{ title: string; sliders: SliderDefini
       { key: "lightAzimuth", label: "Light azimuth", min: -180, max: 180, step: 1 },
       { key: "lightElevation", label: "Light elevation", min: -10, max: 90, step: 1 },
       { key: "stepSize", label: "Ray step (cells)", min: 0.25, max: 2, step: 0.05 },
-      { key: "renderScale", label: "Render scale", min: 0.25, max: 1, step: 0.05 },
+      { key: "renderScale", label: "Render scale", min: 0.25, max: 2, step: 0.05 },
     ],
   },
 ];
