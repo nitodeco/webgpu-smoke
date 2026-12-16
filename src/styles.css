@@ -41,7 +41,9 @@ canvas:active {
   max-height: 100%;
   overflow-y: auto;
   padding: 12px 14px;
-  background: #000000cc;
+  border-left: 1px solid #ffffff26;
+  border-bottom: 1px solid #ffffff26;
+  background: #0b0b0bf2;
   user-select: none;
 }
 
@@ -85,46 +87,53 @@ canvas:active {
   color: #777777;
 }
 
-.toggle {
-  color: #777777;
-}
-
 .toggle::before {
-  content: "[\2212]";
+  content: "\2212";
 }
 
 .panel:not([open]) .toggle::before {
-  content: "[+]";
+  content: "+";
 }
 
 .segmented,
 .row {
   display: flex;
-  gap: 12px;
   margin-bottom: 8px;
 }
 
 .row {
+  gap: 6px;
   margin-bottom: 12px;
 }
 
 button {
-  padding: 0;
-  border: 0;
+  flex: 1;
+  padding: 4px 6px;
+  border: 1px solid #ffffff33;
   font: inherit;
-  color: #777777;
-  background: none;
+  color: #c8c8c8;
+  background: #ffffff0a;
   cursor: pointer;
 }
 
 button:hover {
+  border-color: #ffffff66;
   color: #ffffff;
 }
 
 button[aria-pressed="true"] {
-  color: #ffffff;
-  text-decoration: underline;
-  text-underline-offset: 3px;
+  border-color: #e0e0e0;
+  color: #000000;
+  background: #e0e0e0;
+}
+
+.segmented button + button {
+  margin-left: -1px;
+}
+
+.toggle {
+  padding: 0 4px;
+  border: 1px solid #ffffff33;
 }
 
 .slider {
@@ -136,8 +145,39 @@ button[aria-pressed="true"] {
 .slider input {
   grid-column: 1 / -1;
   width: 100%;
+  height: 14px;
   margin: 2px 0 0;
-  accent-color: #bbbbbb;
+  background: none;
+  cursor: pointer;
+  appearance: none;
+}
+
+.slider input::-webkit-slider-runnable-track {
+  height: 2px;
+  background: #ffffff40;
+}
+
+.slider input::-moz-range-track {
+  height: 2px;
+  background: #ffffff40;
+}
+
+.slider input::-webkit-slider-thumb {
+  width: 8px;
+  height: 8px;
+  margin-top: -3px;
+  border: 0;
+  border-radius: 50%;
+  background: #e0e0e0;
+  appearance: none;
+}
+
+.slider input::-moz-range-thumb {
+  width: 8px;
+  height: 8px;
+  border: 0;
+  border-radius: 50%;
+  background: #e0e0e0;
 }
 
 .slider output {
@@ -152,7 +192,7 @@ button[aria-pressed="true"] {
 }
 
 .group > summary {
-  color: #777777;
+  color: #c8c8c8;
   cursor: pointer;
 }
 
