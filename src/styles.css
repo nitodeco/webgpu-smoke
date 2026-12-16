@@ -1,0 +1,117 @@
+:root {
+  color-scheme: dark;
+  font:
+    13px/1.4 ui-sans-serif,
+    system-ui,
+    sans-serif;
+  color: #d8dadf;
+  background: #060708;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+}
+
+canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  cursor: grab;
+}
+
+canvas:active {
+  cursor: grabbing;
+}
+
+.panel {
+  position: fixed;
+  top: 12px;
+  right: 12px;
+  width: 280px;
+  max-height: calc(100% - 24px);
+  overflow-y: auto;
+  padding: 12px 14px;
+  border: 1px solid #ffffff1a;
+  border-radius: 10px;
+  background: #0d0f12d9;
+  backdrop-filter: blur(10px);
+}
+
+.panel h1 {
+  margin: 0 0 4px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.panel h2 {
+  margin: 14px 0 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #8b9099;
+}
+
+.stats {
+  font-variant-numeric: tabular-nums;
+  color: #8b9099;
+}
+
+.slider {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px 8px;
+  margin-bottom: 6px;
+}
+
+.slider input {
+  grid-column: 1 / -1;
+  width: 100%;
+  accent-color: #c9a46a;
+}
+
+.slider output {
+  font-variant-numeric: tabular-nums;
+  color: #8b9099;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+button {
+  flex: 1;
+  padding: 5px 8px;
+  border: 1px solid #ffffff1f;
+  border-radius: 6px;
+  font: inherit;
+  color: inherit;
+  background: #ffffff0d;
+  cursor: pointer;
+}
+
+button[aria-pressed="true"] {
+  border-color: #c9a46a;
+  color: #f1d6a8;
+}
+
+.error {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  text-align: center;
+  color: #f3a0a0;
+}

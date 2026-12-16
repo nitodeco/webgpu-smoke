@@ -1,0 +1,33 @@
+@group(0) @binding(0) var<uniform> view: View;
+@group(0) @binding(1) var scalars: texture_3d<f32>;
+@group(0) @binding(2) var linearSampler: sampler;
+@group(0) @binding(3) var light: texture_storage_3d<rgba16float, write>;
+
+// Optical depth from a point to the domain boundary along a direction, in grid-cell units.
+fn opticalDepth(start: vec3f, direction: vec3f, size: vec3f) -> f32 {
+  let stepCount = u32(ceil(length(size) / LIGHT_STEP_IN_CELLS));
+  var position = start;
+  var depth = 0.0;
+  for (var stepIndex = 0u; stepIndex < stepCount; stepIndex++) {
+    position += direction * LIGHT_STEP_IN_CELLS;
+    if (any(position < vec3f(-0.5)) || any(position > size - 0.5)) {
+      break;
+    }
+    depth += textureSampleLevel(scalars, linearSampler, (position + 0.5) / size, 0.0).x;
+  }
+  return depth * LIGHT_STEP_IN_CELLS * view.extinction / size.y;
+}
+
+// Transmittance towards the key light (x) and the sky (y), stored at half resolution.
+@compute @workgroup_size(4, 4, 4)
+fn main(@builtin(global_invocation_id) id: vec3u) {
+  if (any(id >= textureDimensions(light))) {
+    return;
+  }
+
+  let size = vec3f(textureDimensions(scalars));
+  let position = vec3f(id) * 2.0 + 0.5;
+  let toLight = opticalDepth(position, view.lightDirection, size);
+  let toSky = opticalDepth(position, SKY_DIRECTION, size);
+  textureStore(light, id, vec4f(exp(-toLight), exp(-toSky), 0.0, 0.0));
+}

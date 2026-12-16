@@ -1,0 +1,19 @@
+override PARITY: u32 = 0u;
+
+@group(0) @binding(0) var<uniform> level: Level;
+@group(0) @binding(1) var pressure: texture_storage_3d<r32float, read_write>;
+@group(0) @binding(2) var rhs: texture_storage_3d<r32float, read>;
+
+// Red-black Gauss-Seidel: each dispatch updates one colour in place.
+@compute @workgroup_size(WORKGROUP_SIZE, WORKGROUP_SIZE, WORKGROUP_SIZE)
+fn main(@builtin(global_invocation_id) id: vec3u) {
+  let size = vec3i(textureDimensions(pressure));
+  let cell = vec3i(i32(id.x * 2u + ((id.y + id.z + PARITY) & 1u)), i32(id.y), i32(id.z));
+  if (!isInside(cell, size)) {
+    return;
+  }
+
+  let neighbors = gatherNeighbors(cell, size);
+  let value = (neighbors.x - level.cellSizeSquared * textureLoad(rhs, cell).x) / neighbors.y;
+  textureStore(pressure, cell, vec4f(value, 0.0, 0.0, 0.0));
+}
