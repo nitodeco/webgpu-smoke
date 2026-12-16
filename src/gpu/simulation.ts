@@ -165,10 +165,17 @@ export const createSimulation = (device: GPUDevice, size: GridSize): Simulation 
   const velocityCorrectPipeline = getPipeline(device, getShaderSource("velocityCorrect"));
   const divergencePipeline = getPipeline(device, getShaderSource("divergence"));
   const smoothPipelines = [
-    getPipeline(device, getShaderSource("smooth"), { PARITY: 0 }),
-    getPipeline(device, getShaderSource("smooth"), { PARITY: 1 }),
+    getPipeline(device, `${getShaderSource("pressureNeighbors")}\n${getShaderSource("smooth")}`, {
+      PARITY: 0,
+    }),
+    getPipeline(device, `${getShaderSource("pressureNeighbors")}\n${getShaderSource("smooth")}`, {
+      PARITY: 1,
+    }),
   ];
-  const restrictPipeline = getPipeline(device, getShaderSource("restrict"));
+  const restrictPipeline = getPipeline(
+    device,
+    `${getShaderSource("pressureNeighbors")}\n${getShaderSource("restrict")}`,
+  );
   const prolongatePipeline = getPipeline(device, getShaderSource("prolongate"));
   const projectPipeline = getPipeline(device, getShaderSource("project"));
 

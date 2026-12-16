@@ -6,6 +6,16 @@
 @group(0) @binding(5) var forces: texture_3d<f32>;
 @group(0) @binding(6) var output: texture_storage_3d<rgba16float, write>;
 
+const SPONGE_WIDTH_IN_CELLS = 4.0;
+const SPONGE_RATE_PER_SECOND = 8.0;
+
+// Absorbing layer along the open side boundaries keeps the far field quiescent.
+fn spongeDamping(position: vec3f, size: vec3f, dt: f32) -> f32 {
+  let distanceToSide = min(min(position.x, size.x - 1.0 - position.x), min(position.z, size.z - 1.0 - position.z));
+  let depth = saturate(1.0 - (distanceToSide + 0.5) / SPONGE_WIDTH_IN_CELLS);
+  return exp(-SPONGE_RATE_PER_SECOND * depth * depth * dt);
+}
+
 fn loadForce(cell: vec3i, size: vec3i) -> vec3f {
   return textureLoad(forces, clamp(cell, vec3i(0), size - 1), 0).xyz;
 }
@@ -34,10 +44,9 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     let range = cornerRange(velocity, source + offset);
     let limited = clamp(corrected, range[0][component], range[1][component]);
     let force = 0.5 * (loadForce(texel, vec3i(size)) + loadForce(texel - axis(component), vec3i(size)));
-    let accelerated = limited + params.dt * force[component];
+    let accelerated = (limited + params.dt * force[component]) * spongeDamping(position, vec3f(size), params.dt);
     let emitted = mix(accelerated, params.emitterVelocity[component], emitterFalloff(params, position));
-    let isFloor = component == 1u && id.y == 0u;
-    result[component] = select(emitted, 0.0, isFloor);
+    result[component] = select(emitted, 0.0, isWallFace(id, component));
   }
   textureStore(output, texel, result);
 }

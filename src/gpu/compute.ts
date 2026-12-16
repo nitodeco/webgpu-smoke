@@ -19,7 +19,8 @@ export const createVolume = (device: GPUDevice, size: GridSize, format: GPUTextu
     dimension: "3d",
     size: [...size],
     format,
-    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING,
+    usage:
+      GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.COPY_SRC,
   });
 
 export const createComputePipeline = (

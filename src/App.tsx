@@ -67,7 +67,7 @@ export const App = () => {
     if (message.type === "stats") {
       setStats(message.stats);
     } else {
-      setError(message.message);
+      setError((maybePrevious) => maybePrevious ?? message.message);
     }
   });
 

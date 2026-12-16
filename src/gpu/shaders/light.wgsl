@@ -6,16 +6,17 @@
 // Optical depth from a point to the domain boundary along a direction, in grid-cell units.
 fn opticalDepth(start: vec3f, direction: vec3f, size: vec3f) -> f32 {
   let stepCount = u32(ceil(length(size) / LIGHT_STEP_IN_CELLS));
+  let depthPerSample = LIGHT_STEP_IN_CELLS * view.extinction / size.y;
   var position = start;
   var depth = 0.0;
   for (var stepIndex = 0u; stepIndex < stepCount; stepIndex++) {
     position += direction * LIGHT_STEP_IN_CELLS;
-    if (any(position < vec3f(-0.5)) || any(position > size - 0.5)) {
+    if (any(position < vec3f(-0.5)) || any(position > size - 0.5) || depth > MAX_OPTICAL_DEPTH) {
       break;
     }
-    depth += textureSampleLevel(scalars, linearSampler, (position + 0.5) / size, 0.0).x;
+    depth += textureSampleLevel(scalars, linearSampler, (position + 0.5) / size, 0.0).x * depthPerSample;
   }
-  return depth * LIGHT_STEP_IN_CELLS * view.extinction / size.y;
+  return depth;
 }
 
 // Transmittance towards the key light (x) and the sky (y), stored at half resolution.

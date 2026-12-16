@@ -17,8 +17,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   let current = textureLoad(velocity, texel, 0);
   var result = vec4f(0.0);
   for (var component = 0u; component < 3u; component++) {
-    let isFloor = component == 1u && id.y == 0u;
-    if (isFace(id, component, size) && !isFloor) {
+    if (isFace(id, component, size) && !isWallFace(id, component)) {
       let gradient = loadPressure(texel, vec3i(size)) - loadPressure(texel - axis(component), vec3i(size));
       result[component] = current[component] - gradient;
     }

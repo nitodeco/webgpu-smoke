@@ -14,5 +14,6 @@ struct View {
   resolution: vec2f,
 }
 
-const LIGHT_STEP_IN_CELLS = 1.0;
+const LIGHT_STEP_IN_CELLS = 1.5;
+const MAX_OPTICAL_DEPTH = 8.0;
 const SKY_DIRECTION = vec3f(0.0, 1.0, 0.0);

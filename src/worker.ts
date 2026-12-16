@@ -28,6 +28,7 @@ type WorkerState = {
   statsWindowStartInMs: number;
   statsFrameCount: number;
   maybeGpuTimeInMs: number | undefined;
+  framesInFlight: number;
 };
 
 type MessageByType = { [Message in MainMessage as Message["type"]]: Message };
@@ -38,6 +39,7 @@ const HEIGHT_TO_WIDTH_RATIO = 1.5;
 const MAX_STEP_IN_SECONDS = 1 / 30;
 const STATS_INTERVAL_IN_MS = 500;
 const MS_PER_SECOND = 1000;
+const MAX_FRAMES_IN_FLIGHT = 2;
 const FIELD_OF_VIEW_IN_RADIANS = Math.PI / 4;
 const ORBIT_RADIANS_PER_PIXEL = 0.005;
 const ZOOM_PER_WHEEL_UNIT = 0.001;
@@ -64,6 +66,7 @@ const state: WorkerState = {
   statsWindowStartInMs: 0,
   statsFrameCount: 0,
   maybeGpuTimeInMs: undefined,
+  framesInFlight: 0,
 };
 
 const post = (message: WorkerMessage) => {
@@ -195,10 +198,21 @@ const reportStats = (engine: Engine, timestampInMs: number) => {
   state.statsWindowStartInMs = timestampInMs;
 };
 
+const trackFrameCompletion = async (device: GPUDevice) => {
+  await device.queue.onSubmittedWorkDone();
+  state.framesInFlight -= 1;
+};
+
 const renderFrame = (timestampInMs: number) => {
   const { maybeEngine, maybeSettings: settings } = state;
 
   if (!maybeEngine || !settings) {
+    return;
+  }
+
+  if (state.framesInFlight >= MAX_FRAMES_IN_FLIGHT) {
+    requestAnimationFrame(renderFrame);
+
     return;
   }
 
@@ -234,6 +248,8 @@ const renderFrame = (timestampInMs: number) => {
   renderPass.end();
   maybeTimer?.resolve(encoder);
   device.queue.submit([encoder.finish()]);
+  state.framesInFlight += 1;
+  void trackFrameCompletion(device);
   maybeTimer?.read((timeInMs) => {
     state.maybeGpuTimeInMs = timeInMs;
   });
