@@ -1,0 +1,18 @@
+{
+  "name": "webgpu-smoke",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "packageManager": "pnpm@12.29.0",
+  "devDependencies": {
+    "@solidjs/vite-plugin": "3.0.1",
+    "@webgpu/types": "0.1.74",
+    "typescript": "7.0.2",
+    "vite-plus": "1.10.0"
+  },
+  "dependencies": {
+    "@solidjs/web": "2.0.5",
+    "solid-js": "2.0.5"
+  }
+}
