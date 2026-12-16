@@ -9,7 +9,12 @@ const MEGA = 1_000_000;
 const formatValue = (value: number, step: number) =>
   value.toFixed(step < 1 ? DECIMALS_BY_STEP_BELOW_ONE : 0);
 
-const formatStats = (stats: Stats) => {
+const formatStats = (maybeStats: Stats | undefined) => {
+  if (!maybeStats) {
+    return "Starting…";
+  }
+
+  const stats = maybeStats;
   const gpuTime =
     stats.maybeGpuTimeInMs === undefined ? "" : ` · GPU ${stats.maybeGpuTimeInMs.toFixed(1)} ms`;
 
@@ -89,7 +94,9 @@ export const App = () => {
     <>
       <canvas
         ref={(canvas) => {
-          attachCanvas(canvas, { ...DEFAULT_SETTINGS });
+          queueMicrotask(() => {
+            attachCanvas(canvas, { ...DEFAULT_SETTINGS });
+          });
         }}
         onPointerDown={(event) => {
           event.currentTarget.setPointerCapture(event.pointerId);
@@ -107,9 +114,7 @@ export const App = () => {
       <aside class="panel">
         <h1>WebGPU Smoke</h1>
         <div class="stats">
-          <Show when={maybeStats()} fallback="Starting…">
-            {(stats) => formatStats(stats())}
-          </Show>
+{formatStats(maybeStats())}
         </div>
         <h2>Grid</h2>
         <div class="row">
