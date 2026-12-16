@@ -1,7 +1,8 @@
 import { createEffect, createSignal, createStore, For, Show } from "solid-js";
 
 import type { MainMessage, Stats, WorkerMessage } from "./protocol";
-import { DEFAULT_SETTINGS, RESOLUTIONS, SLIDER_GROUPS, type Settings } from "./settings";
+import { ADVANCED_GROUPS, ESSENTIAL_SLIDERS } from "./controls";
+import { DEFAULT_SETTINGS, RESOLUTIONS, type Settings, type SliderDefinition } from "./settings";
 
 const DECIMALS_BY_STEP_BELOW_ONE = 2;
 const MEGA = 1_000_000;
@@ -19,6 +20,29 @@ const formatStats = (maybeStats: Stats | undefined) => {
 
   return `${framesPerSecond.toFixed(0)} fps${gpuTime} · ${(cellCount / MEGA).toFixed(2)}M cells`;
 };
+
+type SliderProps = {
+  slider: SliderDefinition;
+  value: number;
+  onChange: (value: number) => void;
+};
+
+const Slider = (props: SliderProps) => (
+  <label class="slider">
+    <span>{props.slider.label}</span>
+    <output>{formatValue(props.value, props.slider.step)}</output>
+    <input
+      type="range"
+      min={props.slider.min}
+      max={props.slider.max}
+      step={props.slider.step}
+      value={props.value}
+      onInput={(event) => {
+        props.onChange(event.currentTarget.valueAsNumber);
+      }}
+    />
+  </label>
+);
 
 const worker = new Worker(new URL("worker.ts", import.meta.url), { type: "module" });
 
@@ -100,11 +124,12 @@ export const App = () => {
           send({ type: "zoom", delta: event.deltaY });
         }}
       />
-      <aside class="panel">
-        <h1>WebGPU Smoke</h1>
-        <div class="stats">{formatStats(maybeStats())}</div>
-        <h2>Grid</h2>
-        <div class="row">
+      <details class="panel" open>
+        <summary>
+          <span class="title">WebGPU Smoke</span>
+          <span class="stats">{formatStats(maybeStats())}</span>
+        </summary>
+        <div class="segmented" role="group" aria-label="Grid resolution">
           <For each={RESOLUTIONS}>
             {(resolution) => (
               <button
@@ -119,7 +144,7 @@ export const App = () => {
             )}
           </For>
         </div>
-        <div class="row" style={{ "margin-top": "6px" }}>
+        <div class="row">
           <button
             type="button"
             aria-pressed={settings.isPaused ? "true" : "false"}
@@ -138,32 +163,36 @@ export const App = () => {
             Reset
           </button>
         </div>
-        <For each={SLIDER_GROUPS}>
-          {(group) => (
-            <>
-              <h2>{group.title}</h2>
-              <For each={group.sliders}>
-                {(slider) => (
-                  <label class="slider">
-                    <span>{slider.label}</span>
-                    <output>{formatValue(settings[slider.key], slider.step)}</output>
-                    <input
-                      type="range"
-                      min={slider.min}
-                      max={slider.max}
-                      step={slider.step}
-                      value={settings[slider.key]}
-                      onInput={(event) => {
-                        update(slider.key, event.currentTarget.valueAsNumber);
-                      }}
-                    />
-                  </label>
-                )}
-              </For>
-            </>
+        <For each={ESSENTIAL_SLIDERS}>
+          {(slider) => (
+            <Slider
+              slider={slider}
+              value={settings[slider.key]}
+              onChange={(value) => {
+                update(slider.key, value);
+              }}
+            />
           )}
         </For>
-      </aside>
+        <For each={ADVANCED_GROUPS}>
+          {(group) => (
+            <details class="group">
+              <summary>{group.title}</summary>
+              <For each={group.sliders}>
+                {(slider) => (
+                  <Slider
+                    slider={slider}
+                    value={settings[slider.key]}
+                    onChange={(value) => {
+                      update(slider.key, value);
+                    }}
+                  />
+                )}
+              </For>
+            </details>
+          )}
+        </For>
+      </details>
       <Show when={maybeError()}>{(message) => <div class="error">{message()}</div>}</Show>
     </>
   );

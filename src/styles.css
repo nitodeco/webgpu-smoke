@@ -36,34 +36,85 @@ canvas:active {
   position: fixed;
   top: 12px;
   right: 12px;
-  width: 280px;
+  width: 260px;
   max-height: calc(100% - 24px);
   overflow-y: auto;
-  padding: 12px 14px;
+  padding: 10px 12px;
   border: 1px solid #ffffff1a;
   border-radius: 10px;
   background: #0d0f12d9;
   backdrop-filter: blur(10px);
 }
 
-.panel h1 {
-  margin: 0 0 4px;
+.panel > summary {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.panel > summary::-webkit-details-marker {
+  display: none;
+}
+
+.panel[open] > summary {
+  margin-bottom: 10px;
+}
+
+.title {
   font-size: 14px;
   font-weight: 600;
 }
 
-.panel h2 {
-  margin: 14px 0 6px;
+.stats {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: #8b9099;
+}
+
+.segmented {
+  display: flex;
+  margin-bottom: 6px;
+  border: 1px solid #ffffff1f;
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.segmented button {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.segmented button[aria-pressed="true"] {
+  background: #c9a46a26;
+}
+
+.row {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.group {
+  margin-top: 6px;
+  border-top: 1px solid #ffffff14;
+  padding-top: 6px;
+}
+
+.group > summary {
+  margin-bottom: 4px;
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: #8b9099;
+  cursor: pointer;
 }
 
-.stats {
-  font-variant-numeric: tabular-nums;
-  color: #8b9099;
+.group[open] > summary {
+  margin-bottom: 8px;
 }
 
 .slider {
@@ -82,12 +133,6 @@ canvas:active {
 .slider output {
   font-variant-numeric: tabular-nums;
   color: #8b9099;
-}
-
-.row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
 }
 
 button {
