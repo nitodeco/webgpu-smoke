@@ -25,6 +25,6 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     return;
   }
 
-  let value = (neighbors.x - level.cellSizeSquared * textureLoad(rhs, cell).x) / neighbors.y;
+  let value = (neighbors.x - textureLoad(rhs, cell).x) / neighbors.y;
   textureStore(pressure, cell, vec4f(sanitize(value, MAX_PRESSURE), 0.0, 0.0, 0.0));
 }

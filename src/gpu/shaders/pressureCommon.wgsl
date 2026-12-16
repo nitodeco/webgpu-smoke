@@ -1,5 +1,5 @@
 struct Level {
-  cellSizeSquared: f32,
+  invCellSizeSquared: vec3f,
 }
 
 // Boundaries: the floor is a closed wall (zero normal pressure gradient), every other face is

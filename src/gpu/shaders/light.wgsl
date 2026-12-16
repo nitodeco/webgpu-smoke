@@ -34,10 +34,12 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     return;
   }
 
+  let lightSize = vec3f(textureDimensions(light));
+  let uv = (vec3f(id) + 0.5) / lightSize;
   let size = vec3f(textureDimensions(scalars));
-  let position = vec3f(id) * 2.0 + 0.5;
+  let position = uv * size - 0.5;
   let boxCenter = vec3f(0.0, view.boxCenterY, 0.0);
-  let worldPosition = boxCenter + ((position + 0.5) / size * 2.0 - 1.0) * view.boxExtent;
+  let worldPosition = boxCenter + (uv * 2.0 - 1.0) * view.boxExtent;
   let isLightBlocked = isOccludedByObstacles(worldPosition, view.lightDirection, OBSTACLE_SHADOW_MIN_T, OBSTACLE_SHADOW_MAX_T);
   let isSkyBlocked = isOccludedByObstacles(worldPosition, SKY_DIRECTION, OBSTACLE_SHADOW_MIN_T, OBSTACLE_SHADOW_MAX_T);
   let toLight = select(exp(-opticalDepth(position, view.lightDirection, size)), 0.0, isLightBlocked);

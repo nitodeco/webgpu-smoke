@@ -94,7 +94,7 @@ export const createRenderer = (
   [width, height, depth]: GridSize,
   initialFloorTextures: FloorTextures,
 ): Renderer => {
-  const lightSize: GridSize = [width / 2, height / 2, depth / 2];
+  const lightSize: GridSize = [Math.ceil(width / 2), Math.ceil(height / 2), Math.ceil(depth / 2)];
   const light = createVolume(device, lightSize, "rgba16float");
   const lightView = light.createView();
   const linearSampler = device.createSampler({ magFilter: "linear", minFilter: "linear" });

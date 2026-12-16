@@ -64,12 +64,10 @@ const SIMULATION_HEADER = `${getShaderSource("common")}\n${getShaderSource("scal
 
 const getLevelSizes = (size: GridSize): GridSize[] => {
   const [width, height, depth] = size;
-  const isDivisible = size.every((dimension) => dimension % 2 === 0);
-  const isLargeEnough = Math.min(width, height, depth) / 2 >= MIN_COARSE_DIMENSION;
+  const coarseSize: GridSize = [Math.ceil(width / 2), Math.ceil(height / 2), Math.ceil(depth / 2)];
+  const isLargeEnough = Math.min(...coarseSize) >= MIN_COARSE_DIMENSION;
 
-  return isDivisible && isLargeEnough
-    ? [size, ...getLevelSizes([width / 2, height / 2, depth / 2])]
-    : [size];
+  return isLargeEnough ? [size, ...getLevelSizes(coarseSize)] : [size];
 };
 
 const repeat = <Item>(items: Item[], count: number): Item[] =>
@@ -215,7 +213,16 @@ export const createSimulation = (device: GPUDevice, size: GridSize): Simulation 
       size: LEVEL_BYTE_SIZE,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
-    device.queue.writeBuffer(uniform, 0, new Float32Array([4 ** levelIndex, 0, 0, 0]));
+    device.queue.writeBuffer(
+      uniform,
+      0,
+      new Float32Array([
+        (levelWidth / width) ** 2,
+        (levelHeight / height) ** 2,
+        (levelDepth / depth) ** 2,
+        0,
+      ]),
+    );
     const smoothing = smoothPipelines.map((pipeline) =>
       command(
         device,

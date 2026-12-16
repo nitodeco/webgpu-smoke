@@ -21,16 +21,30 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   }
 
   let size = vec3i(textureDimensions(pressure));
+  let ratio = vec3f(size) / vec3f(coarseSize);
+  let start = vec3f(id) * ratio;
+  let end = vec3f(id + vec3u(1u)) * ratio;
+  let low = vec3i(floor(start));
+  let high = min(vec3i(ceil(end)) - vec3i(1), size - vec3i(1));
   var residual = 0.0;
-  for (var child = 0; child < 8; child++) {
-    let cell = vec3i(id) * 2 + vec3i(child & 1, (child >> 1u) & 1, child >> 2u);
-    if (isSolidCell(solid, cell, size)) {
-      continue;
+  for (var z = low.z; z <= high.z; z++) {
+    let wz = max(min(f32(z + 1), end.z) - max(f32(z), start.z), 0.0);
+    for (var y = low.y; y <= high.y; y++) {
+      let wy = max(min(f32(y + 1), end.y) - max(f32(y), start.y), 0.0);
+      for (var x = low.x; x <= high.x; x++) {
+        let wx = max(min(f32(x + 1), end.x) - max(f32(x), start.x), 0.0);
+        let weight = wx * wy * wz;
+        let cell = vec3i(x, y, z);
+        if (weight <= 0.0 || isSolidCell(solid, cell, size)) {
+          continue;
+        }
+        let neighbors = gatherNeighbors(cell, size);
+        let laplacian = neighbors.x - neighbors.y * textureLoad(pressure, cell).x;
+        residual += weight * (textureLoad(rhs, cell).x - laplacian);
+      }
     }
-    let neighbors = gatherNeighbors(cell, size);
-    let laplacian = (neighbors.x - neighbors.y * textureLoad(pressure, cell).x) / level.cellSizeSquared;
-    residual += textureLoad(rhs, cell).x - laplacian;
   }
-  textureStore(coarseRhs, id, vec4f(residual / 8.0, 0.0, 0.0, 0.0));
+  let coarseVolume = ratio.x * ratio.y * ratio.z;
+  textureStore(coarseRhs, id, vec4f(residual / coarseVolume, 0.0, 0.0, 0.0));
   textureStore(coarsePressure, id, vec4f(0.0));
 }

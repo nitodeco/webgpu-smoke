@@ -18,7 +18,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   }
 
   let coarseSize = vec3i(textureDimensions(coarse));
-  let position = vec3f(id) * 0.5 - 0.25;
+  let position = (vec3f(id) + 0.5) * (vec3f(coarseSize) / vec3f(fineSize)) - 0.5;
   let base = vec3i(floor(position));
   let weight = position - floor(position);
   var weightedSum = 0.0;
