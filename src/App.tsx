@@ -444,7 +444,10 @@ export const App = () => {
               />
             )}
           </Show>
-          <p class="hint">Drag object to move · Shift-drag vertically</p>
+          <p class="hint">
+            Drag object to move · Shift-drag object vertically · Shift-drag background to raise or
+            lower camera
+          </p>
         </details>
         <For each={ADVANCED_GROUPS}>
           {(group) => (

@@ -81,6 +81,7 @@ type WorkerState = {
   maybeCanvas: OffscreenCanvas | undefined;
   maybeSettings: Settings | undefined;
   orbit: Orbit;
+  cameraTargetHeight: number;
   displaySize: [number, number];
   stateIndex: 0 | 1;
   frame: number;
@@ -123,9 +124,10 @@ const ZOOM_PER_WHEEL_UNIT = 0.001;
 const MIN_DISTANCE = 1;
 const MAX_DISTANCE = 12;
 const MAX_ELEVATION_IN_RADIANS = 1.5;
-const CAMERA_TARGET: Vector = [0, 0.45, 0];
+const DEFAULT_CAMERA_TARGET_HEIGHT = 0.45;
 const FLOOR_HEIGHT = -1 / 2;
 const CAMERA_FLOOR_CLEARANCE = 0.05;
+const MAX_CAMERA_TARGET_HEIGHT = FLOOR_HEIGHT + DOMAIN_WIDTH_IN_UNITS * HEIGHT_TO_WIDTH_RATIO;
 const NOISE_PERIOD_IN_FRAMES = 64;
 const DEGREES_TO_RADIANS = Math.PI / 180;
 const MAX_OBSTACLE_SPEED_IN_UNITS_PER_SECOND = 3;
@@ -142,6 +144,7 @@ const state: WorkerState = {
   maybeCanvas: undefined,
   maybeSettings: undefined,
   orbit: { azimuth: 0.7, elevation: 0.16, distance: 3.6 },
+  cameraTargetHeight: DEFAULT_CAMERA_TARGET_HEIGHT,
   displaySize: [1, 1],
   stateIndex: 0,
   frame: 0,
@@ -229,7 +232,7 @@ const createObstacleDrag = (
 const getPointerRay = (ndcX: number, ndcY: number) => {
   const [displayWidth, displayHeight] = state.displaySize;
   const aspect = displayWidth / Math.max(displayHeight, 1);
-  const camera = getCameraBasis(state.orbit, CAMERA_TARGET);
+  const camera = getCameraBasis(state.orbit, [0, state.cameraTargetHeight, 0]);
   const ray = getCameraRay(camera, ndcX, ndcY, aspect, Math.tan(FIELD_OF_VIEW_IN_RADIANS / 2));
 
   return { camera, ray };
@@ -442,7 +445,7 @@ const writeUniforms = (
     state.maybeSelectedObstacleId,
   );
 
-  const camera = getCameraBasis(state.orbit, CAMERA_TARGET);
+  const camera = getCameraBasis(state.orbit, [0, state.cameraTargetHeight, 0]);
   const canvas = engine.context.canvas;
 
   engine.renderer.writeView({
@@ -685,9 +688,11 @@ const initialize = async ({ canvas, settings, width, height }: MessageByType["in
 };
 
 const clampElevation = (elevation: number, distance: number) => {
-  const [, targetY] = CAMERA_TARGET;
   const minElevationInRadians = Math.asin(
-    Math.min(1, Math.max(-1, (FLOOR_HEIGHT + CAMERA_FLOOR_CLEARANCE - targetY) / distance)),
+    Math.min(
+      1,
+      Math.max(-1, (FLOOR_HEIGHT + CAMERA_FLOOR_CLEARANCE - state.cameraTargetHeight) / distance),
+    ),
   );
 
   return Math.min(MAX_ELEVATION_IN_RADIANS, Math.max(minElevationInRadians, elevation));
@@ -760,6 +765,23 @@ const HANDLERS: Handlers = {
     const { maybeDrag, maybeEngine } = state;
 
     if (!maybeDrag) {
+      return;
+    }
+
+    if (maybeDrag.mode === "orbit" && isShiftKey) {
+      const [, displayHeight] = state.displaySize;
+      const unitsPerPixel =
+        (2 * state.orbit.distance * Math.tan(FIELD_OF_VIEW_IN_RADIANS / 2)) /
+        Math.max(displayHeight, 1);
+      state.cameraTargetHeight = Math.min(
+        MAX_CAMERA_TARGET_HEIGHT,
+        Math.max(
+          FLOOR_HEIGHT + CAMERA_FLOOR_CLEARANCE,
+          state.cameraTargetHeight + deltaY * unitsPerPixel,
+        ),
+      );
+      state.orbit.elevation = clampElevation(state.orbit.elevation, state.orbit.distance);
+
       return;
     }
 
