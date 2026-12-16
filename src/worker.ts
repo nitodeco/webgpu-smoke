@@ -108,7 +108,7 @@ type MessageByType = { [Message in MainMessage as Message["type"]]: Message };
 
 type Handlers = { [Type in keyof MessageByType]: (message: MessageByType[Type]) => void };
 
-const DOMAIN_WIDTH_IN_UNITS = 2;
+const DOMAIN_WIDTH_IN_UNITS = 3;
 const HEIGHT_TO_WIDTH_RATIO = 1.5;
 const VORTICITY_REFERENCE_CELLS_PER_UNIT = 64;
 const MAX_STEP_IN_SECONDS = 1 / 30;
