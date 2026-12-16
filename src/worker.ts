@@ -581,15 +581,15 @@ const renderFrame = (timestampInMs: number) => {
   const submissionGeneration = state.engineGeneration;
   const targetSubstepCount = getSubstepCount(settings, MAX_STEP_IN_SECONDS * settings.timeScale);
   const substepScale = targetSubstepCount / substepCount;
-  maybeTimer?.read((timeInMs) => {
+  maybeTimer?.read(({ totalInMs, computeInMs, renderInMs }) => {
     if (state.engineGeneration !== submissionGeneration) {
       return;
     }
 
-    state.maybeGpuTimeInMs = timeInMs;
+    state.maybeGpuTimeInMs = totalInMs;
 
     if (isStepping) {
-      queueAutoResize(timeInMs * substepScale, performance.now());
+      queueAutoResize(computeInMs * substepScale + renderInMs, performance.now());
     }
   });
 

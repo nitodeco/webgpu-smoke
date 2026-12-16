@@ -1,24 +1,34 @@
+export type GpuTiming = {
+  totalInMs: number;
+  computeInMs: number;
+  renderInMs: number;
+};
+
 export type GpuTimer = {
   computeWrites: GPUComputePassTimestampWrites;
   renderWrites: GPURenderPassTimestampWrites;
   resolve: (encoder: GPUCommandEncoder) => void;
-  read: (onTime: (timeInMs: number) => void) => void;
+  read: (onTiming: (timing: GpuTiming) => void) => void;
 };
 
 const TIMESTAMP_COUNT = 4;
 const TIMESTAMP_BYTE_SIZE = 8;
 const NANOSECONDS_PER_MILLISECOND = 1_000_000;
 
-const readTimestamps = async (readBuffer: GPUBuffer) => {
+const readTimestamps = async (readBuffer: GPUBuffer): Promise<GpuTiming> => {
   await readBuffer.mapAsync(GPUMapMode.READ);
   const [computeStart = 0n, computeEnd = 0n, renderStart = 0n, renderEnd = 0n] = new BigInt64Array(
     readBuffer.getMappedRange(),
   );
   readBuffer.unmap();
+  const computeInMs = Number(computeEnd - computeStart) / NANOSECONDS_PER_MILLISECOND;
+  const renderInMs = Number(renderEnd - renderStart) / NANOSECONDS_PER_MILLISECOND;
 
-  return (
-    Number(computeEnd - computeStart + (renderEnd - renderStart)) / NANOSECONDS_PER_MILLISECOND
-  );
+  return {
+    totalInMs: computeInMs + renderInMs,
+    computeInMs,
+    renderInMs,
+  };
 };
 
 export const createGpuTimer = (device: GPUDevice): GpuTimer | undefined => {
@@ -48,18 +58,18 @@ export const createGpuTimer = (device: GPUDevice): GpuTimer | undefined => {
         state.isPending = true;
       }
     },
-    read: (onTime) => {
+    read: (onTiming) => {
       if (state.isReading || !state.isPending) {
         return;
       }
 
       state.isReading = true;
       state.isPending = false;
-      void readTimestamps(readBuffer).then((timeInMs) => {
+      void readTimestamps(readBuffer).then((timing) => {
         state.isReading = false;
-        onTime(timeInMs);
+        onTiming(timing);
 
-        return timeInMs;
+        return timing;
       });
     },
   };
