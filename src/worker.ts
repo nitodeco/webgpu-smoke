@@ -51,6 +51,8 @@ const MIN_DISTANCE = 1;
 const MAX_DISTANCE = 9;
 const MAX_ELEVATION_IN_RADIANS = 1.5;
 const CAMERA_TARGET: Vector = [0, 0, 0];
+const FLOOR_HEIGHT = -1 / 2;
+const CAMERA_FLOOR_CLEARANCE = 0.05;
 const EMITTER_FLOOR_GAP_IN_CELLS = 2;
 const EMITTER_WOBBLE = 0.2;
 const EMITTER_WOBBLE_FREQUENCIES = [0.9, 0.63] as const;
@@ -336,6 +338,15 @@ const initialize = async ({ canvas, settings, width, height }: MessageByType["in
   requestAnimationFrame(renderFrame);
 };
 
+const clampElevation = (elevation: number, distance: number) => {
+  const [, targetY] = CAMERA_TARGET;
+  const minElevationInRadians = Math.asin(
+    Math.max(-1, (FLOOR_HEIGHT + CAMERA_FLOOR_CLEARANCE - targetY) / distance),
+  );
+
+  return Math.min(MAX_ELEVATION_IN_RADIANS, Math.max(minElevationInRadians, elevation));
+};
+
 const HANDLERS: Handlers = {
   init: (message) => {
     initialize(message).catch((error: unknown) => {
@@ -357,9 +368,9 @@ const HANDLERS: Handlers = {
   },
   orbit: ({ deltaX, deltaY }) => {
     state.orbit.azimuth -= deltaX * ORBIT_RADIANS_PER_PIXEL;
-    state.orbit.elevation = Math.min(
-      MAX_ELEVATION_IN_RADIANS,
-      Math.max(-MAX_ELEVATION_IN_RADIANS, state.orbit.elevation + deltaY * ORBIT_RADIANS_PER_PIXEL),
+    state.orbit.elevation = clampElevation(
+      state.orbit.elevation + deltaY * ORBIT_RADIANS_PER_PIXEL,
+      state.orbit.distance,
     );
   },
   zoom: ({ delta }) => {
@@ -367,6 +378,7 @@ const HANDLERS: Handlers = {
       MAX_DISTANCE,
       Math.max(MIN_DISTANCE, state.orbit.distance * Math.exp(delta * ZOOM_PER_WHEEL_UNIT)),
     );
+    state.orbit.elevation = clampElevation(state.orbit.elevation, state.orbit.distance);
   },
   reset: () => {
     if (state.maybeSettings) {
