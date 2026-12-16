@@ -13,6 +13,9 @@ export type Settings = {
   densityWeight: number;
   densityDecay: number;
   cooling: number;
+  windSpeed: number;
+  windAzimuth: number;
+  windGustiness: number;
   emitterRadius: number;
   emitterSpeed: number;
   emitterTemperature: number;
@@ -47,6 +50,9 @@ export const DEFAULT_SETTINGS: Settings = {
   densityWeight: 0.05,
   densityDecay: 0.25,
   cooling: 0.25,
+  windSpeed: 0,
+  windAzimuth: 0,
+  windGustiness: 0.25,
   emitterRadius: 0.07,
   emitterSpeed: 0.35,
   emitterTemperature: 1,
@@ -70,6 +76,14 @@ export const SLIDER_GROUPS: ReadonlyArray<{ title: string; sliders: SliderDefini
       { key: "densityWeight", label: "Smoke weight", min: 0, max: 2, step: 0.05 },
       { key: "densityDecay", label: "Smoke dissipation", min: 0, max: 1, step: 0.01 },
       { key: "cooling", label: "Cooling", min: 0, max: 4, step: 0.05 },
+    ],
+  },
+  {
+    title: "Wind",
+    sliders: [
+      { key: "windSpeed", label: "Wind speed", min: 0, max: 2, step: 0.05 },
+      { key: "windAzimuth", label: "Wind direction", min: -180, max: 180, step: 1 },
+      { key: "windGustiness", label: "Gustiness", min: 0, max: 1, step: 0.05 },
     ],
   },
   {

@@ -2,6 +2,7 @@
 @group(0) @binding(1) var pressure: texture_storage_3d<r32float, read_write>;
 @group(0) @binding(2) var solid: texture_3d<f32>;
 @group(0) @binding(3) var coarseSolid: texture_3d<f32>;
+@group(0) @binding(4) var<uniform> params: Params;
 
 // Trilinear interpolation of the coarse correction, honouring the boundary conditions.
 @compute @workgroup_size(WORKGROUP_SIZE, WORKGROUP_SIZE, WORKGROUP_SIZE)
@@ -32,7 +33,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     }
     let factors = mix(1.0 - weight, weight, vec3f(offset));
     let factor = factors.x * factors.y * factors.z;
-    weightedSum += factor * boundarySign(coarseCell, coarseSize) * textureLoad(coarse, clamped).x;
+    weightedSum += factor * boundarySign(coarseCell, coarseSize, params.windVelocity) * textureLoad(coarse, clamped).x;
     totalWeight += factor;
   }
   let correction = select(0.0, weightedSum / totalWeight, totalWeight > 0.0);

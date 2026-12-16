@@ -15,7 +15,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   for (var component = 0u; component < 3u; component++) {
     if (isFace(id, component, size)) {
       let source = trace(centered, linearSampler, facePosition(id, component), params.dt);
-      result[component] = sampleFace(velocity, linearSampler, source, component);
+      result[component] = sampleFace(velocity, linearSampler, source, component, params.windVelocity);
     }
   }
   textureStore(output, id, result);

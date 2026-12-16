@@ -172,6 +172,8 @@ const SCENE_BY_ID: Record<SceneId, SceneDefinition> = {
       buoyancy: 0.8,
       emitterSpeed: 0.75,
       vorticity: 18,
+      windSpeed: 0.55,
+      windAzimuth: 0,
     },
   },
   corridor: {
@@ -189,6 +191,8 @@ const SCENE_BY_ID: Record<SceneId, SceneDefinition> = {
     maybeSettings: {
       buoyancy: 0.7,
       emitterSpeed: 0.85,
+      windSpeed: 0.65,
+      windAzimuth: 0,
     },
   },
 };

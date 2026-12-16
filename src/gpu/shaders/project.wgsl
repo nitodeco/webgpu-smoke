@@ -2,9 +2,10 @@
 @group(0) @binding(1) var pressure: texture_storage_3d<r32float, read>;
 @group(0) @binding(2) var output: texture_storage_3d<rgba16float, write>;
 @group(0) @binding(3) var solid: texture_3d<f32>;
+@group(0) @binding(4) var<uniform> params: Params;
 
-fn loadPressure(cell: vec3i, size: vec3i) -> f32 {
-  return boundarySign(cell, size) * textureLoad(pressure, clamp(cell, vec3i(0), size - 1)).x;
+fn loadPressure(cell: vec3i, size: vec3i, wind: vec3f) -> f32 {
+  return boundarySign(cell, size, wind) * textureLoad(pressure, clamp(cell, vec3i(0), size - 1)).x;
 }
 
 @compute @workgroup_size(WORKGROUP_SIZE, WORKGROUP_SIZE, WORKGROUP_SIZE)
@@ -23,8 +24,11 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
       let solidFace = getSolidFace(solid, texel, component, sizeInt);
       if (solidFace.isSolid) {
         result[component] = sanitize(solidFace.velocity, MAX_VELOCITY);
+      } else if (isInflowFace(id, component, size, params.windVelocity)) {
+        result[component] = sanitize(params.windVelocity[component], MAX_VELOCITY);
       } else {
-        let gradient = loadPressure(texel, sizeInt) - loadPressure(texel - axis(component), sizeInt);
+        let gradient = loadPressure(texel, sizeInt, params.windVelocity)
+          - loadPressure(texel - axis(component), sizeInt, params.windVelocity);
         result[component] = sanitize(current[component] - gradient, MAX_VELOCITY);
       }
     }

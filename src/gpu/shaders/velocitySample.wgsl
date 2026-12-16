@@ -12,11 +12,17 @@ fn faceMaxIndex(domainSize: vec3i, component: u32) -> vec3i {
   return domainSize - 1 + axis(component);
 }
 
-fn sampleFace(field: texture_3d<f32>, linearSampler: sampler, position: vec3f, component: u32) -> f32 {
+fn sampleFace(
+  field: texture_3d<f32>,
+  linearSampler: sampler,
+  position: vec3f,
+  component: u32,
+  ambientVelocity: vec3f,
+) -> f32 {
   let size = vec3f(textureDimensions(field));
   let domainSize = size - 1.0;
   if (!isInOpenDomain(position, domainSize)) {
-    return 0.0;
+    return ambientVelocity[component];
   }
 
   let maxTexel = vec3f(faceMaxIndex(vec3i(domainSize), component));

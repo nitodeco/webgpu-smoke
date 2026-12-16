@@ -138,6 +138,18 @@ const ZERO_VECTOR: Vector = [0, 0, 0];
 const NEW_OBSTACLE_HEIGHT = 0.04;
 const NEW_OBSTACLE_OFFSET_RADIUS = 0.14;
 const GOLDEN_ANGLE_IN_RADIANS = 2.399_963;
+const WIND_GUST_PRIMARY_AMPLITUDE = 0.28;
+const WIND_GUST_SECONDARY_AMPLITUDE = 0.17;
+const WIND_GUST_PRIMARY_FREQUENCY = 0.73;
+const WIND_GUST_SECONDARY_FREQUENCY = 1.61;
+const WIND_GUST_SECONDARY_PHASE = 1.2;
+const WIND_GUST_ANGLE_IN_RADIANS = 0.21;
+const WIND_GUST_ANGLE_PRIMARY_WEIGHT = 0.6;
+const WIND_GUST_ANGLE_SECONDARY_WEIGHT = 0.4;
+const WIND_GUST_ANGLE_PRIMARY_FREQUENCY = 0.47;
+const WIND_GUST_ANGLE_PRIMARY_PHASE = 0.5;
+const WIND_GUST_ANGLE_SECONDARY_FREQUENCY = 1.13;
+const WIND_GUST_ANGLE_SECONDARY_PHASE = 2.1;
 
 const state: WorkerState = {
   maybeEngine: undefined,
@@ -274,6 +286,40 @@ const getGridSize = (resolution: number): GridSize => [
   resolution,
 ];
 
+const getWindVelocity = (
+  settings: Settings,
+  cellsPerUnit: number,
+  timeInSeconds: number,
+): Vector => {
+  if (settings.windSpeed <= 0) {
+    return ZERO_VECTOR;
+  }
+
+  const gustSpeedFactor =
+    1 +
+    settings.windGustiness *
+      (WIND_GUST_PRIMARY_AMPLITUDE * Math.sin(timeInSeconds * WIND_GUST_PRIMARY_FREQUENCY) +
+        WIND_GUST_SECONDARY_AMPLITUDE *
+          Math.sin(timeInSeconds * WIND_GUST_SECONDARY_FREQUENCY + WIND_GUST_SECONDARY_PHASE));
+  const gustAngleOffset =
+    settings.windGustiness *
+    WIND_GUST_ANGLE_IN_RADIANS *
+    (WIND_GUST_ANGLE_PRIMARY_WEIGHT *
+      Math.sin(timeInSeconds * WIND_GUST_ANGLE_PRIMARY_FREQUENCY + WIND_GUST_ANGLE_PRIMARY_PHASE) +
+      WIND_GUST_ANGLE_SECONDARY_WEIGHT *
+        Math.sin(
+          timeInSeconds * WIND_GUST_ANGLE_SECONDARY_FREQUENCY + WIND_GUST_ANGLE_SECONDARY_PHASE,
+        ));
+  const azimuthInRadians = settings.windAzimuth * DEGREES_TO_RADIANS + gustAngleOffset;
+  const speedInCellsPerSecond = Math.max(0, settings.windSpeed * gustSpeedFactor) * cellsPerUnit;
+
+  return [
+    Math.cos(azimuthInRadians) * speedInCellsPerSecond,
+    0,
+    Math.sin(azimuthInRadians) * speedInCellsPerSecond,
+  ];
+};
+
 const getSubstepCount = (settings: Settings, dtInSeconds: number): number => {
   const thermalLift = Math.max(
     settings.emitterTemperature,
@@ -281,7 +327,14 @@ const getSubstepCount = (settings: Settings, dtInSeconds: number): number => {
     MIN_THERMAL_LIFT,
   );
   const buoyancySpeedInUnitsPerSecond = Math.sqrt(2 * settings.buoyancy * thermalLift);
-  const speedInUnitsPerSecond = Math.max(settings.emitterSpeed, buoyancySpeedInUnitsPerSecond);
+  const maxWindSpeedInUnitsPerSecond =
+    settings.windSpeed *
+    (1 + settings.windGustiness * (WIND_GUST_PRIMARY_AMPLITUDE + WIND_GUST_SECONDARY_AMPLITUDE));
+  const speedInUnitsPerSecond = Math.max(
+    settings.emitterSpeed,
+    buoyancySpeedInUnitsPerSecond,
+    maxWindSpeedInUnitsPerSecond,
+  );
   const byTime = Math.ceil(dtInSeconds / MAX_SUBSTEP_IN_SECONDS);
   const byCfl = Math.ceil((dtInSeconds * speedInUnitsPerSecond) / TARGET_CFL_IN_UNITS);
 
@@ -421,6 +474,8 @@ const writeUniforms = (
     state.timeInSeconds,
   );
 
+  const windVelocity = getWindVelocity(settings, cellsPerUnit, state.timeInSeconds);
+
   engine.simulation.writeParams({
     frame: state.frame,
     dt: substepDtInSeconds,
@@ -436,6 +491,7 @@ const writeUniforms = (
     emitterDensity: 1,
     emitterTemperature: settings.emitterTemperature,
     cellsPerUnit,
+    windVelocity,
   });
 
   engine.simulation.writeObstacles(

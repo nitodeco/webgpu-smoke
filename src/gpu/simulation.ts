@@ -27,6 +27,7 @@ export type SimulationParams = {
   emitterDensity: number;
   emitterTemperature: number;
   cellsPerUnit: number;
+  windVelocity: readonly [number, number, number];
 };
 
 export type Simulation = {
@@ -54,7 +55,7 @@ type Level = {
   smoothing: ComputeCommand[];
 };
 
-const PARAMS_BYTE_SIZE = 80;
+const PARAMS_BYTE_SIZE = 96;
 const LEVEL_BYTE_SIZE = 16;
 const MIN_COARSE_DIMENSION = 4;
 const PRE_SMOOTHING_SWEEPS = 2;
@@ -140,6 +141,10 @@ const packParams = (params: SimulationParams): ArrayBuffer => {
       params.emitterDensity,
       params.emitterTemperature,
       params.cellsPerUnit,
+      0,
+      0,
+      ...params.windVelocity,
+      0,
     ],
     1,
   );
@@ -227,7 +232,13 @@ export const createSimulation = (device: GPUDevice, size: GridSize): Simulation 
       command(
         device,
         pipeline,
-        [{ buffer: uniform }, pressure.createView(), rhs.createView(), levelSolid.createView()],
+        [
+          { buffer: uniform },
+          pressure.createView(),
+          rhs.createView(),
+          levelSolid.createView(),
+          params,
+        ],
         [Math.ceil(levelWidth / 2), levelHeight, levelDepth],
       ),
     );
@@ -269,6 +280,7 @@ export const createSimulation = (device: GPUDevice, size: GridSize): Simulation 
               coarse.pressure.createView(),
               maybeFine.solid.createView(),
               coarse.solid.createView(),
+              params,
             ],
             coarse.size,
           ),
@@ -289,6 +301,7 @@ export const createSimulation = (device: GPUDevice, size: GridSize): Simulation 
               maybeFine.pressure.createView(),
               maybeFine.solid.createView(),
               coarse.solid.createView(),
+              params,
             ],
             maybeFine.size,
           ),
@@ -375,7 +388,12 @@ export const createSimulation = (device: GPUDevice, size: GridSize): Simulation 
       command(
         device,
         applySolidVelocityPipeline,
-        [velocityCorrected.createView(), solid.createView(), velocityPredicted.createView()],
+        [
+          velocityCorrected.createView(),
+          solid.createView(),
+          velocityPredicted.createView(),
+          params,
+        ],
         faceSize,
       ),
       command(
@@ -395,6 +413,7 @@ export const createSimulation = (device: GPUDevice, size: GridSize): Simulation 
       finest.pressure.createView(),
       velocity.createView(),
       solid.createView(),
+      params,
     ],
     faceSize,
   );

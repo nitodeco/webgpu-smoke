@@ -12,13 +12,21 @@ const TOP_SPONGE_FRACTION = 0.05;
 const TOP_SPONGE_RATE_PER_SECOND = 8.0;
 const SIDE_TANGENTIAL_SPONGE_RATE = 4.0;
 const SIDE_INFLOW_SPONGE_RATE = 2.0;
+const WIND_UPWIND_SPONGE_RATE = 10.0;
 const EXCESS_SPEED_THRESHOLD = 1.5;
 const EXCESS_SPEED_DAMPING = 4.0;
 
 // Directional absorbing layer on all five open faces: outward normal flow is never damped so
-// smoke exits freely through the sides and ceiling, while backflow and boundary-tangential swirl
-// are attenuated to prevent ceiling roll-up and open-boundary backflow instability.
-fn spongeDamping(position: vec3f, size: vec3f, component: u32, velocityValue: f32, dt: f32) -> f32 {
+// smoke exits freely through the sides and ceiling, while backflow, upwind inflow, and
+// boundary-tangential swirl relax smoothly toward the ambient wind velocity.
+fn spongeRelaxFactor(
+  position: vec3f,
+  size: vec3f,
+  component: u32,
+  velocityValue: f32,
+  ambientValue: f32,
+  dt: f32,
+) -> f32 {
   let sideWidth = max(MIN_SPONGE_WIDTH_IN_CELLS, min(size.x, size.z) * SIDE_SPONGE_FRACTION);
   let topWidth = max(MIN_SPONGE_WIDTH_IN_CELLS, size.y * TOP_SPONGE_FRACTION);
   let lowX = saturate(1.0 - (position.x + 0.5) / sideWidth);
@@ -28,18 +36,30 @@ fn spongeDamping(position: vec3f, size: vec3f, component: u32, velocityValue: f3
   let topDepth = saturate(1.0 - (size.y - 0.5 - position.y) / topWidth);
 
   var rate = 0.0;
-  if (component == 0u) {
-    if ((lowX > 0.0 && velocityValue < 0.0) || (highX > 0.0 && velocityValue > 0.0)) {
+  if (component == 0u || component == 2u) {
+    let lowNormal = select(lowZ, lowX, component == 0u);
+    let highNormal = select(highZ, highX, component == 0u);
+    let sideTangential = select(max(lowX, highX), max(lowZ, highZ), component == 0u);
+    let isUpwindLow = lowNormal > 0.0 && ambientValue > WIND_INFLOW_EPSILON;
+    let isUpwindHigh = highNormal > 0.0 && ambientValue < -WIND_INFLOW_EPSILON;
+    let isOutflowLow = lowNormal > 0.0 && !isUpwindLow && velocityValue < min(ambientValue, 0.0);
+    let isOutflowHigh = highNormal > 0.0 && !isUpwindHigh && velocityValue > max(ambientValue, 0.0);
+    if (isOutflowLow || isOutflowHigh) {
       return 1.0;
     }
 
-    let normalDepth = select(lowX, 0.0, velocityValue <= 0.0) + select(highX, 0.0, velocityValue >= 0.0);
-    let sideTangential = max(lowZ, highZ);
+    let upwindDepth = select(0.0, lowNormal, isUpwindLow) + select(0.0, highNormal, isUpwindHigh);
+    let backflowDepth = select(0.0, lowNormal, lowNormal > 0.0 && !isUpwindLow && velocityValue > 0.0)
+      + select(0.0, highNormal, highNormal > 0.0 && !isUpwindHigh && velocityValue < 0.0);
+    let normalRate = max(
+      WIND_UPWIND_SPONGE_RATE * upwindDepth * upwindDepth,
+      SIDE_INFLOW_SPONGE_RATE * backflowDepth * backflowDepth,
+    );
     rate = max(
-      max(SIDE_INFLOW_SPONGE_RATE * normalDepth * normalDepth, SIDE_TANGENTIAL_SPONGE_RATE * sideTangential * sideTangential),
+      max(normalRate, SIDE_TANGENTIAL_SPONGE_RATE * sideTangential * sideTangential),
       TOP_SPONGE_RATE_PER_SECOND * topDepth * topDepth,
     );
-  } else if (component == 1u) {
+  } else {
     if (topDepth > 0.0 && velocityValue > 0.0) {
       return 1.0;
     }
@@ -49,24 +69,14 @@ fn spongeDamping(position: vec3f, size: vec3f, component: u32, velocityValue: f3
       TOP_SPONGE_RATE_PER_SECOND * topDepth * topDepth,
       SIDE_TANGENTIAL_SPONGE_RATE * sideTangential * sideTangential,
     );
-  } else {
-    if ((lowZ > 0.0 && velocityValue < 0.0) || (highZ > 0.0 && velocityValue > 0.0)) {
-      return 1.0;
-    }
-
-    let normalDepth = select(lowZ, 0.0, velocityValue <= 0.0) + select(highZ, 0.0, velocityValue >= 0.0);
-    let sideTangential = max(lowX, highX);
-    rate = max(
-      max(SIDE_INFLOW_SPONGE_RATE * normalDepth * normalDepth, SIDE_TANGENTIAL_SPONGE_RATE * sideTangential * sideTangential),
-      TOP_SPONGE_RATE_PER_SECOND * topDepth * topDepth,
-    );
   }
   return exp(-rate * dt);
 }
 
-fn dampExcessSpeed(value: f32, speedScale: f32, dt: f32) -> f32 {
-  let excess = max(abs(value) / max(speedScale, 1.0) - EXCESS_SPEED_THRESHOLD, 0.0);
-  return value * exp(-EXCESS_SPEED_DAMPING * excess * excess * dt);
+fn dampExcessSpeed(value: f32, ambient: f32, speedScale: f32, dt: f32) -> f32 {
+  let relative = value - ambient;
+  let excess = max(abs(relative) / max(speedScale, 1.0) - EXCESS_SPEED_THRESHOLD, 0.0);
+  return ambient + relative * exp(-EXCESS_SPEED_DAMPING * excess * excess * dt);
 }
 
 fn loadForce(cell: vec3i, size: vec3i) -> vec3f {
@@ -95,12 +105,13 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
 
     let position = facePosition(id, component);
     let offset = 0.5 * vec3f(axis(component));
+    let ambient = params.windVelocity[component];
     let source = trace(centered, linearSampler, position, params.dt);
-    var limited = 0.0;
+    var limited = ambient;
     if (isInOpenDomain(source, sizeFloat)) {
       let reverseSource = trace(centered, linearSampler, position, -params.dt);
       if (isInOpenDomain(reverseSource, sizeFloat)) {
-        let reversed = sampleFace(forward, linearSampler, reverseSource, component);
+        let reversed = sampleFace(forward, linearSampler, reverseSource, component, params.windVelocity);
         let corrected = predicted[component] + 0.5 * (original[component] - reversed);
         let range = faceCornerRange(velocity, source + offset, sizeInt, component);
         limited = clamp(corrected, range.x, range.y);
@@ -110,7 +121,9 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     }
     let force = 0.5 * (loadForce(texel, sizeInt) + loadForce(texel - axis(component), sizeInt));
     let forced = limited + params.dt * force[component];
-    let damped = dampExcessSpeed(forced, speedScale, params.dt) * spongeDamping(position, sizeFloat, component, forced, params.dt);
+    let excessDamped = dampExcessSpeed(forced, ambient, speedScale, params.dt);
+    let relaxFactor = spongeRelaxFactor(position, sizeFloat, component, excessDamped, ambient, params.dt);
+    let damped = mix(ambient, excessDamped, relaxFactor);
     let emitted = mix(damped, params.emitterVelocity[component], emitterFalloff(params, position));
     result[component] = select(sanitize(emitted, maxSpeed), 0.0, isWallFace(id, component));
   }

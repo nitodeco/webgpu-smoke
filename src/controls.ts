@@ -3,6 +3,7 @@ import { SLIDER_GROUPS, type SliderDefinition } from "./settings";
 const ESSENTIAL_KEYS: ReadonlySet<SliderDefinition["key"]> = new Set([
   "buoyancy",
   "vorticity",
+  "windSpeed",
   "emitterSpeed",
   "extinction",
 ]);

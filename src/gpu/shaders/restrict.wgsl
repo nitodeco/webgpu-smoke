@@ -5,6 +5,7 @@
 @group(0) @binding(4) var coarsePressure: texture_storage_3d<r32float, write>;
 @group(0) @binding(5) var solid: texture_3d<f32>;
 @group(0) @binding(6) var coarseSolid: texture_3d<f32>;
+@group(0) @binding(7) var<uniform> params: Params;
 
 // Fused residual computation and full-weighting restriction onto the next coarser level.
 @compute @workgroup_size(WORKGROUP_SIZE, WORKGROUP_SIZE, WORKGROUP_SIZE)
@@ -38,7 +39,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
         if (weight <= 0.0 || isSolidCell(solid, cell, size)) {
           continue;
         }
-        let neighbors = gatherNeighbors(cell, size);
+        let neighbors = gatherNeighbors(cell, size, params.windVelocity);
         let laplacian = neighbors.x - neighbors.y * textureLoad(pressure, cell).x;
         residual += weight * (textureLoad(rhs, cell).x - laplacian);
       }

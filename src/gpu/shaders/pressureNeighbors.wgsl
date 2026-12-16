@@ -1,5 +1,5 @@
 // Sum of in-domain neighbours and the matching diagonal of the 7-point Laplacian, scaled by 1 / h^2.
-fn gatherNeighbors(cell: vec3i, size: vec3i) -> vec2f {
+fn gatherNeighbors(cell: vec3i, size: vec3i, wind: vec3f) -> vec2f {
   var sum = 0.0;
   var diagonal = 0.0;
   for (var index = 0u; index < 3u; index++) {
@@ -11,7 +11,7 @@ fn gatherNeighbors(cell: vec3i, size: vec3i) -> vec2f {
           sum += textureLoad(pressure, neighbor).x * weight;
           diagonal += weight;
         }
-      } else if (index != 1u || side != -1) {
+      } else if (!isNeumannSide(index, side, wind)) {
         diagonal += 2.0 * weight;
       }
     }

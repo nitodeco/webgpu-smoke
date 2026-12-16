@@ -1,6 +1,7 @@
 @group(0) @binding(0) var velocity: texture_3d<f32>;
 @group(0) @binding(1) var solid: texture_3d<f32>;
 @group(0) @binding(2) var output: texture_storage_3d<rgba16float, write>;
+@group(0) @binding(3) var<uniform> params: Params;
 
 @compute @workgroup_size(WORKGROUP_SIZE, WORKGROUP_SIZE, WORKGROUP_SIZE)
 fn main(@builtin(global_invocation_id) id: vec3u) {
@@ -20,7 +21,13 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
       continue;
     }
     let solidFace = getSolidFace(solid, texel, component, vec3i(size));
-    result[component] = select(current[component], sanitize(solidFace.velocity, MAX_VELOCITY), solidFace.isSolid);
+    if (solidFace.isSolid) {
+      result[component] = sanitize(solidFace.velocity, MAX_VELOCITY);
+    } else if (isInflowFace(id, component, size, params.windVelocity)) {
+      result[component] = sanitize(params.windVelocity[component], MAX_VELOCITY);
+    } else {
+      result[component] = current[component];
+    }
   }
   textureStore(output, texel, result);
 }
