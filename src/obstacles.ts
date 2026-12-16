@@ -17,12 +17,18 @@ export const OBSTACLE_BUFFER_BYTE_SIZE = 32 + MAX_OBSTACLES * 48;
 
 export type ObstacleKind = "sphere" | "box";
 
+export type ObstacleMaterial = "plaster" | "brick" | "darkConcrete" | "pillarConcrete";
+
+export const DEFAULT_OBSTACLE_MATERIAL: ObstacleMaterial = "plaster";
+
 export type SphereObstacle = {
   id: number;
   kind: "sphere";
   center: Vector;
   size: number;
   yawInRadians: number;
+  isFixed: boolean;
+  material: ObstacleMaterial;
 };
 
 export type BoxObstacle = {
@@ -31,6 +37,8 @@ export type BoxObstacle = {
   center: Vector;
   halfExtents: Vector;
   yawInRadians: number;
+  isFixed: boolean;
+  material: ObstacleMaterial;
 };
 
 export type Obstacle = SphereObstacle | BoxObstacle;
@@ -55,12 +63,18 @@ const KIND_CODE_BY_KIND: Record<ObstacleKind, number> = {
   box: 1,
 };
 
+const MATERIAL_INDEX_BY_MATERIAL: Record<ObstacleMaterial, number> = {
+  plaster: 0,
+  brick: 1,
+  darkConcrete: 2,
+  pillarConcrete: 3,
+};
+
 const FLOATS_PER_HEADER = 8;
 const FLOATS_PER_OBSTACLE = 12;
 const MIN_RAY_DISTANCE = 1e-4;
 const MIN_RAY_COMPONENT = 1e-8;
 const MIN_PLANE_DENOMINATOR = 1e-4;
-const DEFAULT_SPHERE_CENTER: Vector = [0, -0.08, 0];
 
 const subtract = ([ax, ay, az]: Vector, [bx, by, bz]: Vector): Vector => [
   ax - bx,
@@ -154,20 +168,6 @@ const intersectBox = (
   return entry;
 };
 
-export const createDefaultObstacles = (boxExtent: Vector, boxCenterY: number): Obstacle[] => [
-  clampObstacleToDomain(
-    {
-      id: 1,
-      kind: "sphere",
-      center: DEFAULT_SPHERE_CENTER,
-      size: DEFAULT_OBSTACLE_SIZE,
-      yawInRadians: 0,
-    },
-    boxExtent,
-    boxCenterY,
-  ),
-];
-
 export const clampObstacleSize = (size: number) =>
   Math.min(MAX_OBSTACLE_SIZE, Math.max(MIN_OBSTACLE_SIZE, size));
 
@@ -236,8 +236,8 @@ export const getCameraRay = (
   return { origin: camera.position, direction };
 };
 
-export const pickObstacle = (ray: Ray, obstacles: readonly Obstacle[]): ObstacleHit | undefined =>
-  obstacles
+export const pickObstacle = (ray: Ray, obstacles: readonly Obstacle[]): ObstacleHit | undefined => {
+  const maybeClosest = obstacles
     .flatMap((obstacle) => {
       const maybeDistance =
         obstacle.kind === "sphere"
@@ -249,6 +249,7 @@ export const pickObstacle = (ray: Ray, obstacles: readonly Obstacle[]): Obstacle
         : [
             {
               id: obstacle.id,
+              isFixed: obstacle.isFixed,
               distance: maybeDistance,
               position: add(ray.origin, scale(ray.direction, maybeDistance)),
             },
@@ -256,6 +257,17 @@ export const pickObstacle = (ray: Ray, obstacles: readonly Obstacle[]): Obstacle
     })
     .toSorted((first, second) => first.distance - second.distance)
     .at(0);
+
+  if (!maybeClosest || maybeClosest.isFixed) {
+    return undefined;
+  }
+
+  return {
+    id: maybeClosest.id,
+    distance: maybeClosest.distance,
+    position: maybeClosest.position,
+  };
+};
 
 export const intersectPlane = (
   ray: Ray,
@@ -307,7 +319,8 @@ export const packObstacles = (
     floats.set(obstacle.center, base);
     uints.set([KIND_CODE_BY_KIND[obstacle.kind]], base + 3);
     floats.set([...halfExtents, obstacle.yawInRadians], base + 4);
-    floats.set([...obstacle.velocity, 0], base + 8);
+    floats.set(obstacle.velocity, base + 8);
+    uints.set([MATERIAL_INDEX_BY_MATERIAL[obstacle.material]], base + 11);
   }
 
   return buffer;

@@ -9,7 +9,7 @@ struct Obstacle {
   halfExtents: vec3f,
   yaw: f32,
   velocity: vec3f,
-  _pad: f32,
+  materialIndex: u32,
 }
 
 struct ObstacleData {

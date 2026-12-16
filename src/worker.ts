@@ -23,6 +23,7 @@ import {
   clampCenterToDomain,
   clampObstacleToDomain,
   DEFAULT_BOX_HALF_EXTENTS,
+  DEFAULT_OBSTACLE_MATERIAL,
   DEFAULT_OBSTACLE_SIZE,
   getCameraRay,
   intersectPlane,
@@ -738,7 +739,7 @@ const initialize = async ({ canvas, settings, width, height }: MessageByType["in
     getBoxCenterY(initialBoxExtent),
   );
   state.nextObstacleId = state.obstacles.length + 1;
-  state.maybeSelectedObstacleId = state.obstacles.at(0)?.id;
+  state.maybeSelectedObstacleId = undefined;
   postObstacles();
   requestAnimationFrame(renderFrame);
 };
@@ -807,7 +808,7 @@ const HANDLERS: Handlers = {
       ? state.obstacles.find((obstacle) => obstacle.id === maybeHit.id)
       : undefined;
 
-    if (maybeObstacle) {
+    if (maybeObstacle && !maybeObstacle.isFixed) {
       state.maybeSelectedObstacleId = maybeObstacle.id;
       state.maybeDrag = createObstacleDrag(maybeObstacle, ray, camera, isShiftKey);
       postObstacles();
@@ -857,7 +858,7 @@ const HANDLERS: Handlers = {
 
     const maybeObstacle = state.obstacles.find((obstacle) => obstacle.id === maybeDrag.obstacleId);
 
-    if (!maybeObstacle) {
+    if (!maybeObstacle || maybeObstacle.isFixed) {
       state.maybeDrag = undefined;
 
       return;
@@ -923,19 +924,41 @@ const HANDLERS: Handlers = {
     ];
     const newObstacle: Obstacle =
       kind === "sphere"
-        ? { id, kind: "sphere", center, size: DEFAULT_OBSTACLE_SIZE, yawInRadians: 0 }
-        : { id, kind: "box", center, halfExtents: DEFAULT_BOX_HALF_EXTENTS, yawInRadians: 0 };
+        ? {
+            id,
+            kind: "sphere",
+            center,
+            size: DEFAULT_OBSTACLE_SIZE,
+            yawInRadians: 0,
+            isFixed: false,
+            material: DEFAULT_OBSTACLE_MATERIAL,
+          }
+        : {
+            id,
+            kind: "box",
+            center,
+            halfExtents: DEFAULT_BOX_HALF_EXTENTS,
+            yawInRadians: 0,
+            isFixed: false,
+            material: DEFAULT_OBSTACLE_MATERIAL,
+          };
     const obstacle = clampObstacleToDomain(newObstacle, boxExtent, getBoxCenterY(boxExtent));
     state.obstacles = [...state.obstacles, obstacle];
     state.maybeSelectedObstacleId = id;
     postObstacles();
   },
   removeObstacle: ({ id }) => {
+    const maybeTarget = state.obstacles.find((obstacle) => obstacle.id === id);
+
+    if (!maybeTarget || maybeTarget.isFixed) {
+      return;
+    }
+
     state.obstacles = state.obstacles.filter((obstacle) => obstacle.id !== id);
     state.previousCenterByObstacleId.delete(id);
 
     if (state.maybeSelectedObstacleId === id) {
-      state.maybeSelectedObstacleId = state.obstacles.at(-1)?.id;
+      state.maybeSelectedObstacleId = state.obstacles.findLast((obstacle) => !obstacle.isFixed)?.id;
     }
 
     if (state.maybeDrag?.mode === "obstacle" && state.maybeDrag.obstacleId === id) {
@@ -945,6 +968,14 @@ const HANDLERS: Handlers = {
     postObstacles();
   },
   selectObstacle: ({ maybeId }) => {
+    if (maybeId !== undefined) {
+      const maybeTarget = state.obstacles.find((obstacle) => obstacle.id === maybeId);
+
+      if (!maybeTarget || maybeTarget.isFixed) {
+        return;
+      }
+    }
+
     state.maybeSelectedObstacleId = maybeId;
     postObstacles();
   },
@@ -957,7 +988,7 @@ const HANDLERS: Handlers = {
 
     const boxExtent = getBoxExtent(maybeEngine.simulation.size);
     state.obstacles = state.obstacles.map((obstacle) => {
-      if (obstacle.id !== id) {
+      if (obstacle.id !== id || obstacle.isFixed) {
         return obstacle;
       }
 
@@ -994,8 +1025,7 @@ const HANDLERS: Handlers = {
       getBoxCenterY(boxExtent),
     );
     state.nextObstacleId = state.obstacles.length + 1;
-    state.maybeSelectedObstacleId =
-      state.obstacles.length === 1 ? state.obstacles.at(0)?.id : undefined;
+    state.maybeSelectedObstacleId = undefined;
     postObstacles();
     queueFreshSimulation();
   },

@@ -211,8 +211,9 @@ export const App = () => {
   const [maybeSelectedObstacleId, setSelectedObstacleId] = createSignal<number>();
   const [sceneId, setSceneId] = createSignal<SceneId>(DEFAULT_SCENE_ID);
 
+  const movableObstacles = createMemo(() => obstacles().filter((obstacle) => !obstacle.isFixed));
   const maybeSelectedObstacle = createMemo(() =>
-    obstacles().find((obstacle) => obstacle.id === maybeSelectedObstacleId()),
+    movableObstacles().find((obstacle) => obstacle.id === maybeSelectedObstacleId()),
   );
   const maybeSelectedSphere = createMemo(() => {
     const maybeObstacle = maybeSelectedObstacle();
@@ -390,33 +391,35 @@ export const App = () => {
               Add box
             </button>
           </div>
-          <div class="object-list">
-            <For each={obstacles()}>
-              {(obstacle) => (
-                <div class="object-row">
-                  <button
-                    type="button"
-                    aria-pressed={maybeSelectedObstacleId() === obstacle.id ? "true" : "false"}
-                    onClick={() => {
-                      send({ type: "selectObstacle", maybeId: obstacle.id });
-                    }}
-                  >
-                    {`${LABEL_BY_OBSTACLE_KIND[obstacle.kind]} ${obstacle.id}`}
-                  </button>
-                  <button
-                    type="button"
-                    class="remove-button"
-                    aria-label={`Remove ${LABEL_BY_OBSTACLE_KIND[obstacle.kind]} ${obstacle.id}`}
-                    onClick={() => {
-                      send({ type: "removeObstacle", id: obstacle.id });
-                    }}
-                  >
-                    Remove
-                  </button>
-                </div>
-              )}
-            </For>
-          </div>
+          <Show when={movableObstacles().length > 0}>
+            <div class="object-list">
+              <For each={movableObstacles()}>
+                {(obstacle) => (
+                  <div class="object-row">
+                    <button
+                      type="button"
+                      aria-pressed={maybeSelectedObstacleId() === obstacle.id ? "true" : "false"}
+                      onClick={() => {
+                        send({ type: "selectObstacle", maybeId: obstacle.id });
+                      }}
+                    >
+                      {`${LABEL_BY_OBSTACLE_KIND[obstacle.kind]} ${obstacle.id}`}
+                    </button>
+                    <button
+                      type="button"
+                      class="remove-button"
+                      aria-label={`Remove ${LABEL_BY_OBSTACLE_KIND[obstacle.kind]} ${obstacle.id}`}
+                      onClick={() => {
+                        send({ type: "removeObstacle", id: obstacle.id });
+                      }}
+                    >
+                      Remove
+                    </button>
+                  </div>
+                )}
+              </For>
+            </div>
+          </Show>
           <Show when={maybeSelectedSphere()}>
             {(sphere) => (
               <RangeControl

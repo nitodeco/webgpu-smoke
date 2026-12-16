@@ -2,14 +2,15 @@ import type { Vector } from "./gpu/camera";
 import type { GridSize } from "./gpu/compute";
 import {
   clampObstacleToDomain,
-  DEFAULT_OBSTACLE_SIZE,
   type BoxObstacle,
   type Obstacle,
   type SphereObstacle,
 } from "./obstacles";
 import { DEFAULT_SETTINGS, type Settings } from "./settings";
 
-export type SceneObstacle = Omit<SphereObstacle, "id"> | Omit<BoxObstacle, "id">;
+export type SceneObstacle =
+  | Omit<SphereObstacle, "id" | "isFixed">
+  | Omit<BoxObstacle, "id" | "isFixed">;
 
 export type SceneEmitter = {
   maybePosition?: Vector;
@@ -57,23 +58,40 @@ const SCENE_BY_ID: Record<SceneId, SceneDefinition> = {
   "open-field": {
     id: "open-field",
     name: "Open field",
-    obstacles: [
-      {
-        kind: "sphere",
-        center: [0, -0.08, 0],
-        size: DEFAULT_OBSTACLE_SIZE,
-        yawInRadians: 0,
-      },
-    ],
+    obstacles: [],
   },
   chimney: {
     id: "chimney",
     name: "Chimney",
     obstacles: [
-      { kind: "box", center: [-0.15, -0.06, 0], halfExtents: [0.03, 0.3, 0.18], yawInRadians: 0 },
-      { kind: "box", center: [0.15, -0.06, 0], halfExtents: [0.03, 0.3, 0.18], yawInRadians: 0 },
-      { kind: "box", center: [0, -0.06, -0.15], halfExtents: [0.12, 0.3, 0.03], yawInRadians: 0 },
-      { kind: "box", center: [0, -0.06, 0.15], halfExtents: [0.12, 0.3, 0.03], yawInRadians: 0 },
+      {
+        kind: "box",
+        center: [-0.15, -0.06, 0],
+        halfExtents: [0.03, 0.3, 0.18],
+        yawInRadians: 0,
+        material: "brick",
+      },
+      {
+        kind: "box",
+        center: [0.15, -0.06, 0],
+        halfExtents: [0.03, 0.3, 0.18],
+        yawInRadians: 0,
+        material: "brick",
+      },
+      {
+        kind: "box",
+        center: [0, -0.06, -0.15],
+        halfExtents: [0.12, 0.3, 0.03],
+        yawInRadians: 0,
+        material: "brick",
+      },
+      {
+        kind: "box",
+        center: [0, -0.06, 0.15],
+        halfExtents: [0.12, 0.3, 0.03],
+        yawInRadians: 0,
+        material: "brick",
+      },
     ],
     maybeSettings: {
       buoyancy: 2.2,
@@ -84,7 +102,13 @@ const SCENE_BY_ID: Record<SceneId, SceneDefinition> = {
     id: "low-ceiling",
     name: "Low ceiling",
     obstacles: [
-      { kind: "box", center: [0, 0.02, 0], halfExtents: [0.38, 0.035, 0.38], yawInRadians: 0 },
+      {
+        kind: "box",
+        center: [0, 0.02, 0],
+        halfExtents: [0.38, 0.035, 0.38],
+        yawInRadians: 0,
+        material: "darkConcrete",
+      },
     ],
     maybeSettings: {
       buoyancy: 2.2,
@@ -95,13 +119,55 @@ const SCENE_BY_ID: Record<SceneId, SceneDefinition> = {
     id: "room-doorway",
     name: "Room with doorway",
     obstacles: [
-      { kind: "box", center: [0, -0.2, -0.33], halfExtents: [0.36, 0.3, 0.03], yawInRadians: 0 },
-      { kind: "box", center: [-0.33, -0.2, 0.03], halfExtents: [0.03, 0.3, 0.33], yawInRadians: 0 },
-      { kind: "box", center: [0.33, -0.2, 0.03], halfExtents: [0.03, 0.3, 0.33], yawInRadians: 0 },
-      { kind: "box", center: [-0.21, -0.2, 0.33], halfExtents: [0.09, 0.3, 0.03], yawInRadians: 0 },
-      { kind: "box", center: [0.21, -0.2, 0.33], halfExtents: [0.09, 0.3, 0.03], yawInRadians: 0 },
-      { kind: "box", center: [0, 0.01, 0.33], halfExtents: [0.12, 0.09, 0.03], yawInRadians: 0 },
-      { kind: "box", center: [0, 0.135, 0], halfExtents: [0.36, 0.035, 0.36], yawInRadians: 0 },
+      {
+        kind: "box",
+        center: [0, -0.2, -0.33],
+        halfExtents: [0.36, 0.3, 0.03],
+        yawInRadians: 0,
+        material: "plaster",
+      },
+      {
+        kind: "box",
+        center: [-0.33, -0.2, 0.03],
+        halfExtents: [0.03, 0.3, 0.33],
+        yawInRadians: 0,
+        material: "plaster",
+      },
+      {
+        kind: "box",
+        center: [0.33, -0.2, 0.03],
+        halfExtents: [0.03, 0.3, 0.33],
+        yawInRadians: 0,
+        material: "plaster",
+      },
+      {
+        kind: "box",
+        center: [-0.21, -0.2, 0.33],
+        halfExtents: [0.09, 0.3, 0.03],
+        yawInRadians: 0,
+        material: "plaster",
+      },
+      {
+        kind: "box",
+        center: [0.21, -0.2, 0.33],
+        halfExtents: [0.09, 0.3, 0.03],
+        yawInRadians: 0,
+        material: "plaster",
+      },
+      {
+        kind: "box",
+        center: [0, 0.01, 0.33],
+        halfExtents: [0.12, 0.09, 0.03],
+        yawInRadians: 0,
+        material: "plaster",
+      },
+      {
+        kind: "box",
+        center: [0, 0.135, 0],
+        halfExtents: [0.36, 0.035, 0.36],
+        yawInRadians: 0,
+        material: "darkConcrete",
+      },
     ],
     maybeEmitter: {
       maybePosition: [0, -0.4, -0.1],
@@ -120,48 +186,56 @@ const SCENE_BY_ID: Record<SceneId, SceneDefinition> = {
         center: [-0.18, -0.08, -0.14],
         halfExtents: [0.045, 0.42, 0.045],
         yawInRadians: 0,
+        material: "pillarConcrete",
       },
       {
         kind: "box",
         center: [-0.18, -0.08, 0.14],
         halfExtents: [0.045, 0.42, 0.045],
         yawInRadians: 0,
+        material: "pillarConcrete",
       },
       {
         kind: "box",
         center: [0.04, -0.08, -0.26],
         halfExtents: [0.045, 0.42, 0.045],
         yawInRadians: 0,
+        material: "pillarConcrete",
       },
       {
         kind: "box",
         center: [0.04, -0.08, 0],
         halfExtents: [0.045, 0.42, 0.045],
         yawInRadians: 0,
+        material: "pillarConcrete",
       },
       {
         kind: "box",
         center: [0.04, -0.08, 0.26],
         halfExtents: [0.045, 0.42, 0.045],
         yawInRadians: 0,
+        material: "pillarConcrete",
       },
       {
         kind: "box",
         center: [0.26, -0.08, -0.14],
         halfExtents: [0.045, 0.42, 0.045],
         yawInRadians: 0,
+        material: "pillarConcrete",
       },
       {
         kind: "box",
         center: [0.26, -0.08, 0.14],
         halfExtents: [0.045, 0.42, 0.045],
         yawInRadians: 0,
+        material: "pillarConcrete",
       },
       {
         kind: "box",
         center: [0.46, -0.08, 0],
         halfExtents: [0.045, 0.42, 0.045],
         yawInRadians: 0,
+        material: "pillarConcrete",
       },
     ],
     maybeEmitter: {
@@ -180,9 +254,27 @@ const SCENE_BY_ID: Record<SceneId, SceneDefinition> = {
     id: "corridor",
     name: "Corridor",
     obstacles: [
-      { kind: "box", center: [0, -0.22, -0.21], halfExtents: [0.45, 0.28, 0.03], yawInRadians: 0 },
-      { kind: "box", center: [0, -0.22, 0.21], halfExtents: [0.45, 0.28, 0.03], yawInRadians: 0 },
-      { kind: "box", center: [0, 0.095, 0], halfExtents: [0.45, 0.035, 0.24], yawInRadians: 0 },
+      {
+        kind: "box",
+        center: [0, -0.22, -0.21],
+        halfExtents: [0.45, 0.28, 0.03],
+        yawInRadians: 0,
+        material: "darkConcrete",
+      },
+      {
+        kind: "box",
+        center: [0, -0.22, 0.21],
+        halfExtents: [0.45, 0.28, 0.03],
+        yawInRadians: 0,
+        material: "darkConcrete",
+      },
+      {
+        kind: "box",
+        center: [0, 0.095, 0],
+        halfExtents: [0.45, 0.035, 0.24],
+        yawInRadians: 0,
+        material: "darkConcrete",
+      },
     ],
     maybeEmitter: {
       maybePosition: [-0.36, -0.34, 0],
@@ -216,7 +308,7 @@ export const createSceneObstacles = (
   boxCenterY: number,
 ): Obstacle[] =>
   scene.obstacles.map((obstacle, index) =>
-    clampObstacleToDomain({ ...obstacle, id: index + 1 }, boxExtent, boxCenterY),
+    clampObstacleToDomain({ ...obstacle, id: index + 1, isFixed: true }, boxExtent, boxCenterY),
   );
 
 export const getSceneSettings = (scene: SceneDefinition, currentSettings: Settings): Settings => ({
