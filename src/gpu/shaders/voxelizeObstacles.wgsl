@@ -1,7 +1,7 @@
 @group(0) @binding(0) var<uniform> obstacles: ObstacleData;
 @group(0) @binding(1) var solid: texture_storage_3d<rgba16float, write>;
 
-@compute @workgroup_size(WORKGROUP_SIZE, WORKGROUP_SIZE, WORKGROUP_SIZE)
+@compute @workgroup_size(WORKGROUP_SIZE_X, WORKGROUP_SIZE_Y, WORKGROUP_SIZE_Z)
 fn main(@builtin(global_invocation_id) id: vec3u) {
   let size = textureDimensions(solid);
   if (any(id >= size)) {

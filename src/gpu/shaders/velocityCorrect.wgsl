@@ -5,6 +5,7 @@
 @group(0) @binding(4) var linearSampler: sampler;
 @group(0) @binding(5) var forces: texture_3d<f32>;
 @group(0) @binding(6) var output: texture_storage_3d<rgba16float, write>;
+@group(0) @binding(7) var solid: texture_3d<f32>;
 
 const MIN_SPONGE_WIDTH_IN_CELLS = 2.0;
 const SIDE_SPONGE_FRACTION = 0.1;
@@ -34,6 +35,9 @@ fn spongeRelaxFactor(
   let lowZ = saturate(1.0 - (position.z + 0.5) / sideWidth);
   let highZ = saturate(1.0 - (size.z - 0.5 - position.z) / sideWidth);
   let topDepth = saturate(1.0 - (size.y - 0.5 - position.y) / topWidth);
+  if (lowX + highX + lowZ + highZ + topDepth <= 0.0) {
+    return 1.0;
+  }
 
   var rate = 0.0;
   if (component == 0u || component == 2u) {
@@ -70,12 +74,18 @@ fn spongeRelaxFactor(
       SIDE_TANGENTIAL_SPONGE_RATE * sideTangential * sideTangential,
     );
   }
+  if (rate <= 0.0) {
+    return 1.0;
+  }
   return exp(-rate * dt);
 }
 
 fn dampExcessSpeed(value: f32, ambient: f32, speedScale: f32, dt: f32) -> f32 {
   let relative = value - ambient;
-  let excess = max(abs(relative) / max(speedScale, 1.0) - EXCESS_SPEED_THRESHOLD, 0.0);
+  let excess = abs(relative) / max(speedScale, 1.0) - EXCESS_SPEED_THRESHOLD;
+  if (excess <= 0.0) {
+    return value;
+  }
   return ambient + relative * exp(-EXCESS_SPEED_DAMPING * excess * excess * dt);
 }
 
@@ -83,7 +93,7 @@ fn loadForce(cell: vec3i, size: vec3i) -> vec3f {
   return textureLoad(forces, clamp(cell, vec3i(0), size - 1), 0).xyz;
 }
 
-@compute @workgroup_size(WORKGROUP_SIZE, WORKGROUP_SIZE, WORKGROUP_SIZE)
+@compute @workgroup_size(WORKGROUP_SIZE_X, WORKGROUP_SIZE_Y, WORKGROUP_SIZE_Z)
 fn main(@builtin(global_invocation_id) id: vec3u) {
   if (any(id >= textureDimensions(output))) {
     return;
@@ -97,9 +107,28 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   let texel = vec3i(id);
   let original = textureLoad(velocity, texel, 0);
   let predicted = textureLoad(forward, texel, 0);
+  let hasObstacles = params.hasObstacles != 0u;
+  var solidPos = vec4f(0.0);
+  if (hasObstacles) {
+    solidPos = loadSolidSample(solid, texel, sizeInt);
+  }
+  let forcePos = loadForce(texel, sizeInt);
   var result = vec4f(0.0);
   for (var component = 0u; component < 3u; component++) {
-    if (!isFace(id, component, size)) {
+    if (!isFace(id, component, size) || isWallFace(id, component)) {
+      continue;
+    }
+
+    if (hasObstacles) {
+      let solidFace = getSolidFaceWithPos(solid, texel, component, sizeInt, solidPos);
+      if (solidFace.isSolid) {
+        result[component] = sanitize(solidFace.velocity, MAX_VELOCITY);
+        continue;
+      }
+    }
+
+    if (isInflowFace(id, component, size, params.windVelocity)) {
+      result[component] = sanitize(params.windVelocity[component], MAX_VELOCITY);
       continue;
     }
 
@@ -119,13 +148,13 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
         limited = predicted[component];
       }
     }
-    let force = 0.5 * (loadForce(texel, sizeInt) + loadForce(texel - axis(component), sizeInt));
-    let forced = limited + params.dt * force[component];
+    let force = 0.5 * (forcePos[component] + loadForce(texel - axis(component), sizeInt)[component]);
+    let forced = limited + params.dt * force;
     let excessDamped = dampExcessSpeed(forced, ambient, speedScale, params.dt);
     let relaxFactor = spongeRelaxFactor(position, sizeFloat, component, excessDamped, ambient, params.dt);
     let damped = mix(ambient, excessDamped, relaxFactor);
     let emitted = mix(damped, params.emitterVelocity[component], emitterFalloff(params, position));
-    result[component] = select(sanitize(emitted, maxSpeed), 0.0, isWallFace(id, component));
+    result[component] = sanitize(emitted, maxSpeed);
   }
   textureStore(output, texel, result);
 }

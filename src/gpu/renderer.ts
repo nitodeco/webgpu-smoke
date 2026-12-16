@@ -36,6 +36,7 @@ export type Renderer = {
 
 const VIEW_BYTE_SIZE = 112;
 const FLOOR_MAX_ANISOTROPY = 16;
+const LIGHT_WORKGROUP_SIZE: GridSize = [8, 4, 4];
 
 const createRenderBindGroups = (
   device: GPUDevice,
@@ -155,7 +156,7 @@ export const createRenderer = (
       floorSampler,
     ),
   };
-  const lightWorkgroups = dispatch(lightSize);
+  const lightWorkgroups = dispatch(lightSize, LIGHT_WORKGROUP_SIZE);
 
   return {
     writeView: (params) => {

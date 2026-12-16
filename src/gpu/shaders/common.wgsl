@@ -13,10 +13,13 @@ struct Params {
   emitterDensity: f32,
   emitterTemperature: f32,
   cellsPerUnit: f32,
+  hasObstacles: u32,
   windVelocity: vec3f,
 }
 
-const WORKGROUP_SIZE = 4;
+const WORKGROUP_SIZE_X = 8;
+const WORKGROUP_SIZE_Y = 4;
+const WORKGROUP_SIZE_Z = 2;
 const MAX_HALF_FLOAT = 32768.0;
 const MAX_VELOCITY = 4096.0;
 const MAX_PRESSURE = 1.0e6;

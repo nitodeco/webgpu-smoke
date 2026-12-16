@@ -1,4 +1,6 @@
-const WORKGROUP_SIZE = 4u;
+const WORKGROUP_SIZE_X = 8u;
+const WORKGROUP_SIZE_Y = 4u;
+const WORKGROUP_SIZE_Z = 2u;
 const MAX_VELOCITY = 4096.0;
 const MAX_SCALAR = 16.0;
 const FLOAT_EXPONENT_MASK = 0x7f800000u;
@@ -16,7 +18,7 @@ fn axis(index: u32) -> vec3u {
   return vec3u(u32(index == 0u), u32(index == 1u), u32(index == 2u));
 }
 
-@compute @workgroup_size(WORKGROUP_SIZE, WORKGROUP_SIZE, WORKGROUP_SIZE)
+@compute @workgroup_size(WORKGROUP_SIZE_X, WORKGROUP_SIZE_Y, WORKGROUP_SIZE_Z)
 fn resampleScalars(@builtin(global_invocation_id) id: vec3u) {
   let targetSize = textureDimensions(targetField);
   if (any(id >= targetSize)) {
@@ -30,7 +32,7 @@ fn resampleScalars(@builtin(global_invocation_id) id: vec3u) {
   textureStore(targetField, vec3i(id), vec4f(density, temperature, 0.0, 0.0));
 }
 
-@compute @workgroup_size(WORKGROUP_SIZE, WORKGROUP_SIZE, WORKGROUP_SIZE)
+@compute @workgroup_size(WORKGROUP_SIZE_X, WORKGROUP_SIZE_Y, WORKGROUP_SIZE_Z)
 fn resampleVelocity(@builtin(global_invocation_id) id: vec3u) {
   let targetTexSize = textureDimensions(targetField);
   if (any(id >= targetTexSize)) {

@@ -6,12 +6,15 @@ export type ComputeCommand = {
   workgroups: GridSize;
 };
 
-const WORKGROUP_SIZE = 4;
+const WORKGROUP_SIZE: GridSize = [8, 4, 2];
 
-export const dispatch = ([width, height, depth]: GridSize): GridSize => [
-  Math.ceil(width / WORKGROUP_SIZE),
-  Math.ceil(height / WORKGROUP_SIZE),
-  Math.ceil(depth / WORKGROUP_SIZE),
+export const dispatch = (
+  [width, height, depth]: GridSize,
+  [workgroupWidth, workgroupHeight, workgroupDepth]: GridSize = WORKGROUP_SIZE,
+): GridSize => [
+  Math.ceil(width / workgroupWidth),
+  Math.ceil(height / workgroupHeight),
+  Math.ceil(depth / workgroupDepth),
 ];
 
 export const createVolume = (device: GPUDevice, size: GridSize, format: GPUTextureFormat) =>

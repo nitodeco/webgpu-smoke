@@ -23,7 +23,7 @@ fn openBoundaryFringe(uv: vec3f) -> f32 {
   return max(radialDepth, topDepth);
 }
 
-@compute @workgroup_size(WORKGROUP_SIZE, WORKGROUP_SIZE, WORKGROUP_SIZE)
+@compute @workgroup_size(WORKGROUP_SIZE_X, WORKGROUP_SIZE_Y, WORKGROUP_SIZE_Z)
 fn main(@builtin(global_invocation_id) id: vec3u) {
   let size = textureDimensions(output);
   if (any(id >= size)) {
@@ -32,25 +32,54 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
 
   let cell = vec3i(id);
   let sizeInt = vec3i(size);
-  if (isSolidCell(solid, cell, sizeInt)) {
+  let hasObstacles = params.hasObstacles != 0u;
+  if (hasObstacles && isSolidCell(solid, cell, sizeInt)) {
     textureStore(output, cell, vec4f(0.0));
     return;
   }
 
   let position = vec3f(id);
-  let sizeFloat = vec3f(size);
-  let forwardTrace = traceSolid(centered, solid, linearSampler, position, params.dt, sizeInt);
-  let source = forwardTrace.position;
   let predicted = textureLoad(forward, cell, 0);
+  let current = textureLoad(scalars, cell, 0);
+  let falloff = emitterFalloff(params, position);
+  if (predicted.x <= 0.0 && predicted.y <= 0.0 && current.x <= 0.0 && current.y <= 0.0) {
+    if (falloff <= 0.0) {
+      textureStore(output, cell, vec4f(0.0));
+      return;
+    }
+    let jitter = 0.6 + 0.8 * hash(vec4u(id, params.frame));
+    let density = params.emitterDensity * falloff;
+    let temperature = params.emitterTemperature * falloff * jitter;
+    textureStore(
+      output,
+      cell,
+      vec4f(max(sanitize(density, MAX_SCALAR), 0.0), max(sanitize(temperature, MAX_SCALAR), 0.0), 0.0, 0.0),
+    );
+    return;
+  }
+
+  let sizeFloat = vec3f(size);
+  var forwardTrace: SolidTrace;
+  if (hasObstacles) {
+    forwardTrace = traceSolid(centered, solid, linearSampler, position, params.dt, sizeInt);
+  } else {
+    forwardTrace = SolidTrace(trace(centered, linearSampler, position, params.dt), false);
+  }
+  let source = forwardTrace.position;
   var limited = vec4f(0.0);
   if (isInOpenDomain(source, sizeFloat)) {
-    let reverseTrace = traceSolid(centered, solid, linearSampler, position, -params.dt, sizeInt);
+    var reverseTrace: SolidTrace;
+    if (hasObstacles) {
+      reverseTrace = traceSolid(centered, solid, linearSampler, position, -params.dt, sizeInt);
+    } else {
+      reverseTrace = SolidTrace(trace(centered, linearSampler, position, -params.dt), false);
+    }
     let isCorrectable = isInOpenDomain(reverseTrace.position, sizeFloat)
       && !forwardTrace.hitSolid
       && !reverseTrace.hitSolid;
     if (isCorrectable) {
       let reversed = sampleScalars(forward, linearSampler, reverseTrace.position);
-      let corrected = predicted + 0.5 * (textureLoad(scalars, cell, 0) - reversed);
+      let corrected = predicted + 0.5 * (current - reversed);
       let range = cornerRange(scalars, source);
       limited = clamp(corrected, range[0], range[1]);
     } else {
@@ -58,7 +87,6 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     }
   }
 
-  let falloff = emitterFalloff(params, position);
   let jitter = 0.6 + 0.8 * hash(vec4u(id, params.frame));
   let fringe = openBoundaryFringe((position + 0.5) / sizeFloat);
   let fringeFactor = fringe * fringe;

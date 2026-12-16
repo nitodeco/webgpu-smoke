@@ -1,7 +1,7 @@
 @group(0) @binding(0) var fineSolid: texture_3d<f32>;
 @group(0) @binding(1) var coarseSolid: texture_storage_3d<rgba8unorm, write>;
 
-@compute @workgroup_size(WORKGROUP_SIZE, WORKGROUP_SIZE, WORKGROUP_SIZE)
+@compute @workgroup_size(WORKGROUP_SIZE_X, WORKGROUP_SIZE_Y, WORKGROUP_SIZE_Z)
 fn main(@builtin(global_invocation_id) id: vec3u) {
   let coarseSize = textureDimensions(coarseSolid);
   if (any(id >= coarseSize)) {

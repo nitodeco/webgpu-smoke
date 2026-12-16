@@ -493,6 +493,7 @@ const writeUniforms = (
     emitterTemperature: settings.emitterTemperature,
     cellsPerUnit,
     windVelocity,
+    hasObstacles: state.obstacles.length > 0,
   });
 
   engine.simulation.writeObstacles(
