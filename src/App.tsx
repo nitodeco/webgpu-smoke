@@ -10,7 +10,13 @@ import {
   type Obstacle,
   type ObstacleKind,
 } from "./obstacles";
-import { DEFAULT_SETTINGS, RESOLUTIONS, type Settings, type SliderDefinition } from "./settings";
+import {
+  AUTO_RESOLUTION,
+  DEFAULT_SETTINGS,
+  RESOLUTIONS,
+  type Settings,
+  type SliderDefinition,
+} from "./settings";
 
 const DECIMALS_BY_STEP_BELOW_ONE = 2;
 const MEGA = 1_000_000;
@@ -43,10 +49,11 @@ const formatStats = (maybeStats: Stats | undefined) => {
     return "Starting…";
   }
 
-  const { framesPerSecond, maybeGpuTimeInMs, cellCount } = maybeStats;
+  const { framesPerSecond, maybeGpuTimeInMs, cellCount, resolution, isAutoResolution } = maybeStats;
   const gpuTime = maybeGpuTimeInMs === undefined ? "" : ` · GPU ${maybeGpuTimeInMs.toFixed(1)} ms`;
+  const autoLabel = isAutoResolution ? ` · auto ${resolution}` : "";
 
-  return `${framesPerSecond.toFixed(0)} fps${gpuTime} · ${(cellCount / MEGA).toFixed(2)}M cells`;
+  return `${framesPerSecond.toFixed(0)} fps${gpuTime}${autoLabel} · ${(cellCount / MEGA).toFixed(2)}M cells`;
 };
 
 type RangeProps = {
@@ -225,7 +232,7 @@ export const App = () => {
                   update("resolution", resolution);
                 }}
               >
-                {resolution}
+                {resolution === AUTO_RESOLUTION ? "Auto" : resolution}
               </button>
             )}
           </For>

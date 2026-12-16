@@ -30,6 +30,7 @@ export type Simulation = {
   size: GridSize;
   scalars: readonly [GPUTexture, GPUTexture];
   obstaclesBuffer: GPUBuffer;
+  velocity: GPUTexture;
   writeParams: (params: SimulationParams) => void;
   writeObstacles: (
     obstacles: readonly ObstacleWithVelocity[],
@@ -390,6 +391,7 @@ export const createSimulation = (device: GPUDevice, size: GridSize): Simulation 
     size,
     scalars,
     obstaclesBuffer,
+    velocity,
     writeParams: (values) => {
       device.queue.writeBuffer(paramsBuffer, 0, packParams(values));
     },

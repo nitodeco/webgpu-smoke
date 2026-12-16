@@ -1,4 +1,9 @@
 import {
+  createAutoResolutionController,
+  INITIAL_AUTO_RESOLUTION,
+  type AutoResolutionController,
+} from "./autoResolution";
+import {
   getCameraBasis,
   getDirection,
   type CameraBasis,
@@ -7,6 +12,7 @@ import {
 } from "./gpu/camera";
 import type { GridSize } from "./gpu/compute";
 import { createRenderer, type Renderer } from "./gpu/renderer";
+import { createResampler, type Resampler } from "./gpu/resample";
 import { createSimulation, type Simulation } from "./gpu/simulation";
 import { createGpuTimer, type GpuTimer } from "./gpu/timer";
 import {
@@ -23,13 +29,14 @@ import {
   type Ray,
 } from "./obstacles";
 import type { MainMessage, WorkerMessage } from "./protocol";
-import type { Settings } from "./settings";
+import { AUTO_RESOLUTION, type Resolution, type Settings } from "./settings";
 
 type Engine = {
   device: GPUDevice;
   context: GPUCanvasContext;
   format: GPUTextureFormat;
   maybeTimer: GpuTimer | undefined;
+  resampler: Resampler;
   simulation: Simulation;
   renderer: Renderer;
 };
@@ -44,6 +51,18 @@ type DragState =
       planeNormal: Vector;
       grabOffset: Vector;
     };
+
+type PendingResize = {
+  resolution: number;
+  isPreservingState: boolean;
+};
+
+type RetiredResources = {
+  simulation: Simulation;
+  renderer: Renderer;
+  sourceStateIndex: 0 | 1;
+  isPreservingState: boolean;
+};
 
 type WorkerState = {
   maybeEngine: Engine | undefined;
@@ -64,6 +83,10 @@ type WorkerState = {
   maybeSelectedObstacleId: number | undefined;
   previousCenterByObstacleId: Map<number, Vector>;
   maybeDrag: DragState | undefined;
+  currentResolution: number;
+  maybePendingResize: PendingResize | undefined;
+  engineGeneration: number;
+  autoResolution: AutoResolutionController;
 };
 
 type MessageByType = { [Message in MainMessage as Message["type"]]: Message };
@@ -121,6 +144,10 @@ const state: WorkerState = {
   maybeSelectedObstacleId: undefined,
   previousCenterByObstacleId: new Map(),
   maybeDrag: undefined,
+  currentResolution: INITIAL_AUTO_RESOLUTION,
+  maybePendingResize: undefined,
+  engineGeneration: 0,
+  autoResolution: createAutoResolutionController(),
 };
 
 const post = (message: WorkerMessage) => {
@@ -255,6 +282,9 @@ const applyCanvasSize = () => {
   maybeCanvas.height = Math.max(1, Math.round(height * settings.renderScale));
 };
 
+const getInitialResolution = (resolution: Resolution): number =>
+  resolution === AUTO_RESOLUTION ? INITIAL_AUTO_RESOLUTION : resolution;
+
 const buildEngine = (
   device: GPUDevice,
   context: GPUCanvasContext,
@@ -268,6 +298,7 @@ const buildEngine = (
     context,
     format,
     maybeTimer: createGpuTimer(device),
+    resampler: createResampler(device),
     simulation,
     renderer: createRenderer(
       device,
@@ -279,27 +310,69 @@ const buildEngine = (
   };
 };
 
-const rebuildEngine = (resolution: number) => {
-  const { maybeEngine } = state;
+const destroyWhenWorkDone = async (
+  device: GPUDevice,
+  simulation: Simulation,
+  renderer: Renderer,
+) => {
+  await device.queue.onSubmittedWorkDone();
+  simulation.destroy();
+  renderer.destroy();
+};
 
-  if (!maybeEngine) {
+const applyPendingResize = (engine: Engine): RetiredResources | undefined => {
+  const maybePendingResize = state.maybePendingResize;
+
+  if (!maybePendingResize) {
+    return undefined;
+  }
+
+  state.maybePendingResize = undefined;
+  const { resolution, isPreservingState } = maybePendingResize;
+  const retired: RetiredResources = {
+    simulation: engine.simulation,
+    renderer: engine.renderer,
+    sourceStateIndex: state.stateIndex,
+    isPreservingState,
+  };
+  const simulation = createSimulation(engine.device, getGridSize(resolution));
+  engine.simulation = simulation;
+  engine.renderer = createRenderer(
+    engine.device,
+    engine.format,
+    simulation.scalars,
+    simulation.obstaclesBuffer,
+    simulation.size,
+  );
+  state.currentResolution = resolution;
+  state.stateIndex = 0;
+  state.engineGeneration += 1;
+  state.maybeGpuTimeInMs = undefined;
+
+  if (!isPreservingState) {
+    state.timeInSeconds = 0;
+  }
+
+  return retired;
+};
+
+const queueAutoResize = (frameTimeInMs: number, timestampInMs: number) => {
+  if (state.maybePendingResize || state.maybeSettings?.resolution !== AUTO_RESOLUTION) {
     return;
   }
 
-  maybeEngine.simulation.destroy();
-  maybeEngine.renderer.destroy();
-  state.maybeEngine = buildEngine(
-    maybeEngine.device,
-    maybeEngine.context,
-    maybeEngine.format,
-    resolution,
+  const nextResolution = state.autoResolution.recordSample(
+    frameTimeInMs,
+    timestampInMs,
+    state.currentResolution,
   );
-  const boxExtent = getBoxExtent(state.maybeEngine.simulation.size);
-  state.obstacles = state.obstacles.map((obstacle) => clampObstacleToDomain(obstacle, boxExtent));
-  state.previousCenterByObstacleId.clear();
-  postObstacles();
-  state.stateIndex = 0;
-  state.timeInSeconds = 0;
+
+  if (nextResolution !== state.currentResolution) {
+    state.maybePendingResize = {
+      resolution: nextResolution,
+      isPreservingState: true,
+    };
+  }
 };
 
 const writeUniforms = (
@@ -379,6 +452,8 @@ const reportStats = (engine: Engine, timestampInMs: number) => {
       framesPerSecond: (state.statsFrameCount * MS_PER_SECOND) / elapsedInMs,
       maybeGpuTimeInMs: state.maybeGpuTimeInMs,
       cellCount: width * height * depth,
+      resolution: state.currentResolution,
+      isAutoResolution: state.maybeSettings?.resolution === AUTO_RESOLUTION,
     },
   });
   state.statsFrameCount = 0;
@@ -403,9 +478,9 @@ const renderFrame = (timestampInMs: number) => {
     return;
   }
 
-  const elapsedInSeconds = state.lastTimestampInMs
-    ? (timestampInMs - state.lastTimestampInMs) / MS_PER_SECOND
-    : 0;
+  const maybeRetired = applyPendingResize(maybeEngine);
+  const elapsedInMs = state.lastTimestampInMs ? timestampInMs - state.lastTimestampInMs : 0;
+  const elapsedInSeconds = elapsedInMs / MS_PER_SECOND;
   const dtInSeconds = Math.min(elapsedInSeconds, MAX_STEP_IN_SECONDS) * settings.timeScale;
   const isStepping = !settings.isPaused && dtInSeconds > 0;
   const substepCount = isStepping ? getSubstepCount(settings, dtInSeconds) : 1;
@@ -413,8 +488,27 @@ const renderFrame = (timestampInMs: number) => {
   state.lastTimestampInMs = timestampInMs;
   writeUniforms(maybeEngine, settings, substepDtInSeconds, dtInSeconds, isStepping);
 
-  const { device, context, maybeTimer, simulation, renderer } = maybeEngine;
+  const { device, context, maybeTimer, resampler, simulation, renderer } = maybeEngine;
   const encoder = device.createCommandEncoder();
+
+  if (maybeRetired && maybeRetired.isPreservingState) {
+    const maybeSourceScalars = maybeRetired.simulation.scalars.at(maybeRetired.sourceStateIndex);
+    const [targetScalars] = simulation.scalars;
+
+    if (maybeSourceScalars) {
+      const resamplePass = encoder.beginComputePass();
+      resampler.encode(
+        resamplePass,
+        maybeSourceScalars,
+        maybeRetired.simulation.velocity,
+        targetScalars,
+        simulation.velocity,
+        simulation.size,
+      );
+      resamplePass.end();
+    }
+  }
+
   const computePass = encoder.beginComputePass(
     maybeTimer ? { timestampWrites: maybeTimer.computeWrites } : {},
   );
@@ -447,9 +541,29 @@ const renderFrame = (timestampInMs: number) => {
   device.queue.submit([encoder.finish()]);
   state.framesInFlight += 1;
   void trackFrameCompletion(device);
+
+  if (maybeRetired) {
+    void destroyWhenWorkDone(device, maybeRetired.simulation, maybeRetired.renderer);
+  }
+
+  const submissionGeneration = state.engineGeneration;
+  const targetSubstepCount = getSubstepCount(settings, MAX_STEP_IN_SECONDS * settings.timeScale);
+  const substepScale = targetSubstepCount / substepCount;
   maybeTimer?.read((timeInMs) => {
+    if (state.engineGeneration !== submissionGeneration) {
+      return;
+    }
+
     state.maybeGpuTimeInMs = timeInMs;
+
+    if (isStepping) {
+      queueAutoResize(timeInMs * substepScale, performance.now());
+    }
   });
+
+  if (!maybeTimer && isStepping && elapsedInMs > 0 && !maybeRetired) {
+    queueAutoResize(elapsedInMs, timestampInMs);
+  }
 
   if (isStepping) {
     state.stateIndex = nextStateIndex;
@@ -498,7 +612,9 @@ const initialize = async ({ canvas, settings, width, height }: MessageByType["in
     post({ type: "error", message: event.error.message });
   });
   void reportDeviceLoss(device);
-  state.maybeEngine = buildEngine(device, maybeContext, format, settings.resolution);
+  const initialResolution = getInitialResolution(settings.resolution);
+  state.currentResolution = initialResolution;
+  state.maybeEngine = buildEngine(device, maybeContext, format, initialResolution);
   const initialBoxExtent = getBoxExtent(state.maybeEngine.simulation.size);
   state.obstacles = createDefaultObstacles(initialBoxExtent);
   state.nextObstacleId = state.obstacles.length + 1;
@@ -527,8 +643,20 @@ const HANDLERS: Handlers = {
     state.maybeSettings = settings;
     applyCanvasSize();
 
-    if (maybePrevious && maybePrevious.resolution !== settings.resolution) {
-      rebuildEngine(settings.resolution);
+    if (!maybePrevious || maybePrevious.resolution === settings.resolution) {
+      return;
+    }
+
+    state.autoResolution.reset();
+
+    if (
+      settings.resolution !== AUTO_RESOLUTION &&
+      settings.resolution !== state.currentResolution
+    ) {
+      state.maybePendingResize = {
+        resolution: settings.resolution,
+        isPreservingState: true,
+      };
     }
   },
   resize: ({ width, height }) => {
@@ -693,9 +821,19 @@ const HANDLERS: Handlers = {
     postObstacles();
   },
   reset: () => {
-    if (state.maybeSettings) {
-      rebuildEngine(state.maybeSettings.resolution);
+    if (!state.maybeSettings) {
+      return;
     }
+
+    const targetResolution =
+      state.maybeSettings.resolution === AUTO_RESOLUTION
+        ? state.currentResolution
+        : state.maybeSettings.resolution;
+    state.autoResolution.reset();
+    state.maybePendingResize = {
+      resolution: targetResolution,
+      isPreservingState: false,
+    };
   },
 };
 

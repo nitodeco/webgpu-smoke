@@ -5,6 +5,8 @@ export type Stats = {
   framesPerSecond: number;
   maybeGpuTimeInMs: number | undefined;
   cellCount: number;
+  resolution: number;
+  isAutoResolution: boolean;
 };
 
 export type MainMessage =

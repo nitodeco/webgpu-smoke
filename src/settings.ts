@@ -1,4 +1,5 @@
-export const RESOLUTIONS = [48, 64, 96, 128, 192] as const;
+export const AUTO_RESOLUTION = "auto";
+export const RESOLUTIONS = [AUTO_RESOLUTION, 48, 64, 96, 128, 192] as const;
 
 export type Resolution = (typeof RESOLUTIONS)[number];
 
@@ -37,7 +38,7 @@ export type SliderDefinition = {
 };
 
 export const DEFAULT_SETTINGS: Settings = {
-  resolution: 64,
+  resolution: AUTO_RESOLUTION,
   isPaused: false,
   pressureCycles: 2,
   timeScale: 1,
