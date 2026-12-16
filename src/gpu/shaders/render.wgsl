@@ -11,10 +11,12 @@
 @group(0) @binding(10) var obstacleNormals: texture_2d_array<f32>;
 @group(0) @binding(11) var obstacleRoughnesses: texture_2d_array<f32>;
 
-const ALBEDO = 0.92;
-const SOOT_ALBEDO = 0.72;
-const SOOT_TEMP_START = 0.12;
-const SOOT_TEMP_END = 0.95;
+@group(0) @binding(12) var<storage, read> bounds: array<u32, 6>;
+
+const ALBEDO = 0.78;
+const SOOT_ALBEDO = 0.42;
+const SOOT_TEMP_START = 0.04;
+const SOOT_TEMP_END = 0.5;
 const AMBIENT_LIGHT = vec3f(0.035, 0.037, 0.042);
 const SHADOW_STRENGTH = 0.85;
 const PHASE_FORWARD_G = 0.65;
@@ -527,7 +529,10 @@ fn fragmentMain(input: Varyings) -> @location(0) vec4f {
   let floorDistance = (floorY - origin.y) / direction.y;
   let obstacleMaxT = select(OBSTACLE_MAX_T, floorDistance, direction.y < 0.0 && floorDistance > 0.0);
   let obstacleHit = intersectObstacles(origin, direction, OBSTACLE_RAY_MIN_T, obstacleMaxT);
-  let span = intersectBox(origin - getBoxCenter(), direction, view.boxExtent);
+  let low = 1.0 - vec3f(f32(bounds[0]), f32(bounds[1]), f32(bounds[2])) / size;
+  let high = vec3f(f32(bounds[3]), f32(bounds[4]), f32(bounds[5])) / size;
+  let center = getBoxCenter() + (low + high - 1.0) * view.boxExtent;
+  let span = intersectBox(origin - center, direction, max(high - low, vec3f(0.0)) * view.boxExtent);
 
   let marchStart = max(span.x, 0.0);
   let marchEnd = select(span.y, min(span.y, obstacleHit.t), obstacleHit.index >= 0);
@@ -579,7 +584,8 @@ fn fragmentMain(input: Varyings) -> @location(0) vec4f {
       }
 
       let step = min(stepLength, marchEnd - distanceAlong);
-      let smoke = textureSampleLevel(scalars, linearSampler, coordinate, 0.0).xy * fade;
+      let sample = textureSampleLevel(scalars, linearSampler, coordinate, 0.0);
+      let smoke = vec2f(opticalDensity(sample), sample.y) * fade;
       if (smoke.x < EMPTY_DENSITY) {
         if (smoke.y > MIN_INCANDESCENCE_TEMP && view.glow > 0.0) {
           radiance += transmittance * incandescence(smoke.y) * (view.glow * step);
@@ -598,7 +604,7 @@ fn fragmentMain(input: Varyings) -> @location(0) vec4f {
         let detailFade = boundaryFade(detailCoord);
         var detailDensity = 0.0;
         if (detailCoord.y >= 0.0 && detailFade > 0.0) {
-          detailDensity = textureSampleLevel(scalars, linearSampler, detailCoord, 0.0).x * detailFade;
+          detailDensity = opticalDensity(textureSampleLevel(scalars, linearSampler, detailCoord, 0.0)) * detailFade;
         }
         let detailDeltaTau = (detailDensity - smoke.x) * detailShadowScale;
         let detailShadow = exp(

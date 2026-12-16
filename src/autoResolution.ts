@@ -1,11 +1,11 @@
 export const MIN_AUTO_RESOLUTION = 48;
 export const MAX_AUTO_RESOLUTION = 192;
 export const AUTO_RESOLUTION_STEP = 1;
-export const INITIAL_AUTO_RESOLUTION = 64;
+export const INITIAL_AUTO_RESOLUTION = 96;
 
-export const TARGET_FRAME_TIME_IN_MS = 28;
-export const SHRINK_THRESHOLD_IN_MS = 30.5;
-export const GROW_THRESHOLD_IN_MS = 25.5;
+export const TARGET_FRAME_TIME_IN_MS = 13.5;
+export const SHRINK_THRESHOLD_IN_MS = 15;
+export const GROW_THRESHOLD_IN_MS = 12;
 export const SMOOTHING_ALPHA = 0.15;
 export const SHRINK_SUSTAIN_IN_MS = 750;
 export const GROW_SUSTAIN_IN_MS = 1_500;
@@ -20,6 +20,7 @@ export const DEFAULT_FIXED_OVERHEAD_IN_MS = 3;
 export const MAX_FIXED_OVERHEAD_IN_MS = 10;
 export const FIXED_OVERHEAD_BLEND = 0.25;
 
+const GRID_ALIGNMENT = 4;
 const MIN_VALID_SAMPLE_IN_MS = 0.1;
 const MAX_VALID_SAMPLE_IN_MS = 120;
 const MIN_VARIABLE_TIME_IN_MS = 1;
@@ -118,7 +119,11 @@ const getGrowTarget = (
     Math.min(MAX_GROW_STEP, Math.floor(dampedDelta / AUTO_RESOLUTION_STEP) * AUTO_RESOLUTION_STEP),
   );
 
-  return clampResolution(currentResolution + quantizedStep);
+  const target = currentResolution + quantizedStep;
+
+  return clampResolution(
+    quantizedStep < GRID_ALIGNMENT ? target : Math.round(target / GRID_ALIGNMENT) * GRID_ALIGNMENT,
+  );
 };
 
 const clearWindows = (controllerState: ControllerState) => {

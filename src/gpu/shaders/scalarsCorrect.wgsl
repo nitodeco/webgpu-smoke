@@ -42,19 +42,8 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   let predicted = textureLoad(forward, cell, 0);
   let current = textureLoad(scalars, cell, 0);
   let falloff = emitterFalloff(params, position);
-  if (predicted.x <= 0.0 && predicted.y <= 0.0 && current.x <= 0.0 && current.y <= 0.0) {
-    if (falloff <= 0.0) {
-      textureStore(output, cell, vec4f(0.0));
-      return;
-    }
-    let jitter = 0.6 + 0.8 * hash(vec4u(id, params.frame));
-    let density = params.emitterDensity * falloff;
-    let temperature = params.emitterTemperature * falloff * jitter;
-    textureStore(
-      output,
-      cell,
-      vec4f(max(sanitize(density, MAX_SCALAR), 0.0), max(sanitize(temperature, MAX_SCALAR), 0.0), 0.0, 0.0),
-    );
+  if (falloff <= 0.0 && all(predicted.xy <= vec2f(0.0)) && all(current.xy <= vec2f(0.0))) {
+    textureStore(output, cell, vec4f(0.0));
     return;
   }
 
@@ -87,20 +76,28 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     }
   }
 
-  let jitter = 0.6 + 0.8 * hash(vec4u(id, params.frame));
   let fringe = openBoundaryFringe((position + 0.5) / sizeFloat);
   let fringeFactor = fringe * fringe;
   let effectiveDensityDecay = params.densityDecay + FRINGE_DENSITY_DECAY_RATE * fringeFactor;
   let effectiveTemperatureDecay =
     params.temperatureDecay + FRINGE_TEMPERATURE_DECAY_RATE * fringeFactor;
-  let density = max(limited.x * exp(-effectiveDensityDecay * params.dt), params.emitterDensity * falloff);
-  let temperature = max(
-    limited.y * exp(-effectiveTemperatureDecay * params.dt),
-    params.emitterTemperature * falloff * jitter,
-  );
-  textureStore(
-    output,
-    cell,
-    vec4f(max(sanitize(density, MAX_SCALAR), 0.0), max(sanitize(temperature, MAX_SCALAR), 0.0), 0.0, 0.0),
-  );
+  let decay = exp(-effectiveDensityDecay * params.dt);
+  let emitted = params.emitterDensity * falloff;
+  let density = max(limited.x * decay, emitted);
+  var temperature = limited.y * exp(-effectiveTemperatureDecay * params.dt);
+  // Two passive tracers travel with the smoke so fine variations stretch and fold with the flow.
+  var tracers = limited.zw * decay;
+  if (falloff > 0.0) {
+    let relative = (position - params.emitterPosition) / max(params.emitterRadius, 1.0);
+    let wave = sin(vec2f(dot(relative, vec3f(2.8, 1.2, -3.1)), dot(relative, vec3f(1.7, -3.4, 2.5)))
+      + params.time * vec2f(8.3, -13.7));
+    let heatVariation = 1.0 + dot(wave, vec2f(0.24, 0.18)) + 0.12 * (hash(vec4u(id, params.frame)) - 0.5);
+    temperature = max(temperature, params.emitterTemperature * falloff * heatVariation);
+    tracers = mix(tracers, wave * density, falloff);
+  }
+  textureStore(output, cell, vec4f(
+    max(sanitize(density, MAX_SCALAR), 0.0),
+    max(sanitize(temperature, MAX_SCALAR), 0.0),
+    clamp(tracers, vec2f(-density), vec2f(density)),
+  ));
 }

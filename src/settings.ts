@@ -43,7 +43,7 @@ export type SliderDefinition = {
 export const DEFAULT_SETTINGS: Settings = {
   resolution: AUTO_RESOLUTION,
   isPaused: false,
-  pressureCycles: 3,
+  pressureCycles: 1,
   timeScale: 1,
   vorticity: 10,
   buoyancy: 2,

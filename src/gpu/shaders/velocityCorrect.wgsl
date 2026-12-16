@@ -112,6 +112,8 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   if (hasObstacles) {
     solidPos = loadSolidSample(solid, texel, sizeInt);
   }
+  let displacement = abs(original.xyz) * params.dt;
+  let needsCorrection = any(displacement > vec3f(0.01));
   let forcePos = loadForce(texel, sizeInt);
   var result = vec4f(0.0);
   for (var component = 0u; component < 3u; component++) {
@@ -135,17 +137,16 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     let position = facePosition(id, component);
     let offset = 0.5 * vec3f(axis(component));
     let ambient = params.windVelocity[component];
-    let source = trace(centered, linearSampler, position, params.dt);
-    var limited = ambient;
-    if (isInOpenDomain(source, sizeFloat)) {
-      let reverseSource = trace(centered, linearSampler, position, -params.dt);
-      if (isInOpenDomain(reverseSource, sizeFloat)) {
+    var limited = predicted[component];
+    if (needsCorrection) {
+      let halfTravel = sampleCentered(centered, linearSampler, position) * (0.5 * params.dt);
+      let source = position - params.dt * sampleCentered(centered, linearSampler, position - halfTravel);
+      let reverseSource = position + params.dt * sampleCentered(centered, linearSampler, position + halfTravel);
+      if (isInOpenDomain(source, sizeFloat) && isInOpenDomain(reverseSource, sizeFloat)) {
         let reversed = sampleFace(forward, linearSampler, reverseSource, component, params.windVelocity);
         let corrected = predicted[component] + 0.5 * (original[component] - reversed);
         let range = faceCornerRange(velocity, source + offset, sizeInt, component);
         limited = clamp(corrected, range.x, range.y);
-      } else {
-        limited = predicted[component];
       }
     }
     let force = 0.5 * (forcePos[component] + loadForce(texel - axis(component), sizeInt)[component]);

@@ -4,6 +4,26 @@
 @group(0) @binding(3) var light: texture_storage_3d<rgba16float, write>;
 @group(0) @binding(4) var<uniform> obstacles: ObstacleData;
 
+@group(0) @binding(5) var<storage, read_write> bounds: array<atomic<u32>, 6>;
+
+// A sample between cell centers averages eight nonnegative values. Include a one-cell
+// interpolation halo and encode the low corner backwards so both ends reset to zero.
+fn includeSmoke(id: vec3u, size: vec3u) {
+  let base = id * 2u;
+  let pair = textureSampleLevel(scalars, linearSampler, (vec3f(base) + 1.0) / vec3f(size), 0.0).xy;
+  if (pair.x < 0.00005 && pair.y < 0.02) {
+    return;
+  }
+  let low = size - (max(base, vec3u(1u)) - 1u);
+  let high = min(base + 3u, size);
+  atomicMax(&bounds[0], low.x);
+  atomicMax(&bounds[1], low.y);
+  atomicMax(&bounds[2], low.z);
+  atomicMax(&bounds[3], high.x);
+  atomicMax(&bounds[4], high.y);
+  atomicMax(&bounds[5], high.z);
+}
+
 const OBSTACLE_SHADOW_MIN_T = 1.0e-4;
 const OBSTACLE_SHADOW_MAX_T = 100.0;
 const OBSTACLE_SKY_TRANSMITTANCE = 0.25;
@@ -51,7 +71,7 @@ fn opticalDepth(startUv: vec3f, direction: vec3f, invSize: vec3f, extinctionPerC
     if (any(sampleUv < vec3f(0.0)) || any(sampleUv > vec3f(1.0)) || depth > MAX_OPTICAL_DEPTH) {
       break;
     }
-    let density = textureSampleLevel(scalars, linearSampler, sampleUv, 0.0).x * boundaryFade(sampleUv);
+    let density = opticalDensity(textureSampleLevel(scalars, linearSampler, sampleUv, 0.0)) * boundaryFade(sampleUv);
     depth += density * (stepCells * extinctionPerCell);
     uv += stepUv;
     stepCells = min(stepCells * LIGHT_STEP_GROWTH, LIGHT_MAX_STEP_IN_CELLS);
@@ -80,7 +100,7 @@ fn skyOpticalDepth(startUv: vec3f, invSizeY: f32, extinctionPerCell: f32) -> f32
     }
     let topFade = smoothstep(0.0, TOP_FADE_FRACTION, domeTop - sampleY);
     let density =
-      textureSampleLevel(scalars, linearSampler, vec3f(startUv.x, sampleY, startUv.z), 0.0).x
+      opticalDensity(textureSampleLevel(scalars, linearSampler, vec3f(startUv.x, sampleY, startUv.z), 0.0))
       * topFade;
     depth += density * (stepCells * scaledExtinction);
     y += stepY;
@@ -138,20 +158,12 @@ fn main(
 
   let uv = (vec3f(id) + 0.5) * invLightSize;
   let size = vec3f(textureDimensions(scalars));
+  includeSmoke(id, vec3u(size));
   let invSize = 1.0 / size;
   let cellsPerUnit = size.y / (2.0 * view.boxExtent.y);
   let extinctionPerCell = view.extinction / cellsPerUnit;
   let boxCenter = vec3f(0.0, view.boxCenterY, 0.0);
   let worldPosition = boxCenter + (uv * 2.0 - 1.0) * view.boxExtent;
-
-  let isLightBlocked = isOccludedByObstacles(worldPosition, view.lightDirection, OBSTACLE_SHADOW_MIN_T, OBSTACLE_SHADOW_MAX_T);
-  var toLight = 0.0;
-  if (!isLightBlocked) {
-    toLight = exp(-opticalDepth(uv, view.lightDirection, invSize, extinctionPerCell));
-  }
-
-  let isSkyBlocked = isOccludedByObstacles(worldPosition, SKY_DIRECTION, OBSTACLE_SHADOW_MIN_T, OBSTACLE_SHADOW_MAX_T);
-  let toSky = exp(-skyOpticalDepth(uv, invSize.y, extinctionPerCell)) * select(1.0, OBSTACLE_SKY_TRANSMITTANCE, isSkyBlocked);
 
   let lx = localId.x + 1u;
   let ly = localId.y + 1u;
@@ -173,6 +185,22 @@ fn main(
     max(max(px.y, nx.y), max(max(py.y, ny.y), max(pz.y, nz.y))),
   );
   let occupancy = max(maxDensity, maxTemp);
+
+  // The floor and rays entering from outside the volume still need shadows in clear air.
+  let isSurface = id.y == 0u || id.x == 0u || id.z == 0u || id.x + 1u == lightDims.x || id.z + 1u == lightDims.z;
+  if (obstacles.count == 0u && !isSurface && occupancy < 0.00001) {
+    textureStore(light, id, vec4f(1.0, 1.0, occupancy, 0.0));
+    return;
+  }
+
+  let isLightBlocked = isOccludedByObstacles(worldPosition, view.lightDirection, OBSTACLE_SHADOW_MIN_T, OBSTACLE_SHADOW_MAX_T);
+  var toLight = 0.0;
+  if (!isLightBlocked) {
+    toLight = exp(-opticalDepth(uv, view.lightDirection, invSize, extinctionPerCell));
+  }
+
+  let isSkyBlocked = isOccludedByObstacles(worldPosition, SKY_DIRECTION, OBSTACLE_SHADOW_MIN_T, OBSTACLE_SHADOW_MAX_T);
+  let toSky = exp(-skyOpticalDepth(uv, invSize.y, extinctionPerCell)) * select(1.0, OBSTACLE_SKY_TRANSMITTANCE, isSkyBlocked);
 
   var fireLight = 0.0;
   if (view.glow > 0.0) {

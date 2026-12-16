@@ -51,6 +51,8 @@ type Level = {
   size: GridSize;
   pressure: GPUTexture;
   rhs: GPUTexture;
+  diagonal: GPUTexture;
+  updateDiagonal: ComputeCommand;
   solid: GPUTexture;
   uniform: GPUBuffer;
   smoothing: ComputeCommand[];
@@ -76,6 +78,11 @@ const RESTRICT_WORKGROUP_SIZE: GridSize = [4, 4, 4];
 const PROLONGATE_WORKGROUP_SIZE: GridSize = [8, 4, 4];
 const PROJECT_WORKGROUP_SIZE: GridSize = [8, 4, 4];
 const SIMULATION_HEADER = `${getShaderSource("common")}\n${getShaderSource("scalarsSample")}\n${getShaderSource("velocitySample")}\n${getShaderSource("pressureCommon")}\n${getShaderSource("solidCommon")}`;
+
+const WIND_INFLOW_EPSILON = Math.fround(0.001);
+
+const getInflowSide = (speed: number) =>
+  Math.abs(Math.fround(speed)) > WIND_INFLOW_EPSILON ? Math.sign(speed) : 0;
 
 const getLevelSizes = (size: GridSize): GridSize[] => {
   const [width, height, depth] = size;
@@ -213,6 +220,7 @@ export const createSimulation = (device: GPUDevice, size: GridSize): Simulation 
   const velocityForwardPipeline = getPipeline(device, getShaderSource("velocityForward"));
   const velocityCorrectPipeline = getPipeline(device, getShaderSource("velocityCorrect"));
   const divergencePipeline = getPipeline(device, getShaderSource("divergence"));
+  const diagonalPipeline = getPipeline(device, getShaderSource("diagonal"));
   const smoothPipelines = [
     getPipeline(device, getShaderSource("smooth"), { PARITY: 0 }),
     getPipeline(device, getShaderSource("smooth"), { PARITY: 1 }),
@@ -240,23 +248,39 @@ export const createSimulation = (device: GPUDevice, size: GridSize): Simulation 
         0,
       ]),
     );
+    const diagonal = createVolume(device, levelSize, "r32float");
+    const updateDiagonal = command(
+      device,
+      diagonalPipeline,
+      [
+        { buffer: uniform },
+        pressure.createView(),
+        diagonal.createView(),
+        levelSolid.createView(),
+        params,
+      ],
+      levelSize,
+    );
     const smoothing = smoothPipelines.map((pipeline) =>
       command(
         device,
         pipeline,
-        [
-          { buffer: uniform },
-          pressure.createView(),
-          rhs.createView(),
-          levelSolid.createView(),
-          params,
-        ],
+        [{ buffer: uniform }, pressure.createView(), rhs.createView(), diagonal.createView()],
         [Math.ceil(levelWidth / 2), levelHeight, levelDepth],
         SMOOTH_WORKGROUP_SIZE,
       ),
     );
 
-    return { size: levelSize, pressure, rhs, solid: levelSolid, uniform, smoothing };
+    return {
+      size: levelSize,
+      pressure,
+      rhs,
+      diagonal,
+      updateDiagonal,
+      solid: levelSolid,
+      uniform,
+      smoothing,
+    };
   });
 
   const solidVoxelization: ComputeCommand[] = [
@@ -291,7 +315,7 @@ export const createSimulation = (device: GPUDevice, size: GridSize): Simulation 
               maybeFine.rhs.createView(),
               coarse.rhs.createView(),
               coarse.pressure.createView(),
-              maybeFine.solid.createView(),
+              maybeFine.diagonal.createView(),
               coarse.solid.createView(),
               params,
             ],
@@ -438,6 +462,8 @@ export const createSimulation = (device: GPUDevice, size: GridSize): Simulation 
     PROJECT_WORKGROUP_SIZE,
   );
 
+  const diagonalUpdates = levels.map((level) => level.updateDiagonal);
+  const boundary = { inflowX: 0, inflowZ: 0, isDirty: true };
   const solidState: SolidState = {
     maybePreviousWords: undefined,
     isDirty: true,
@@ -449,6 +475,16 @@ export const createSimulation = (device: GPUDevice, size: GridSize): Simulation 
     obstaclesBuffer,
     velocity,
     writeParams: (values) => {
+      const [windX, , windZ] = values.windVelocity;
+      const inflowX = getInflowSide(windX);
+      const inflowZ = getInflowSide(windZ);
+
+      if (inflowX !== boundary.inflowX || inflowZ !== boundary.inflowZ) {
+        boundary.inflowX = inflowX;
+        boundary.inflowZ = inflowZ;
+        boundary.isDirty = true;
+      }
+
       device.queue.writeBuffer(paramsBuffer, 0, packParams(values));
     },
     writeObstacles: (items, boxExtent, boxCenterY, maybeSelectedId) => {
@@ -470,10 +506,18 @@ export const createSimulation = (device: GPUDevice, size: GridSize): Simulation 
       if (solidState.isDirty) {
         encodeCommands(pass, solidVoxelization);
         solidState.isDirty = false;
+        boundary.isDirty = true;
+      }
+
+      if (boundary.isDirty) {
+        encodeCommands(pass, diagonalUpdates);
+        boundary.isDirty = false;
       }
 
       encodeCommands(pass, advectionByStateIndex.at(stateIndex) ?? []);
-      encodeCommands(pass, repeat(vCycle, pressureCycles));
+      for (const cycle of Array.from({ length: pressureCycles }, () => vCycle)) {
+        encodeCommands(pass, cycle);
+      }
       encodeCommands(pass, [projection]);
     },
     destroy: () => {
@@ -490,8 +534,8 @@ export const createSimulation = (device: GPUDevice, size: GridSize): Simulation 
       ];
       const levelResources = levels.flatMap((level, levelIndex) =>
         levelIndex === 0
-          ? [level.pressure, level.rhs, level.uniform]
-          : [level.pressure, level.rhs, level.uniform, level.solid],
+          ? [level.pressure, level.diagonal, level.rhs, level.uniform]
+          : [level.pressure, level.diagonal, level.rhs, level.uniform, level.solid],
       );
 
       for (const resource of [...textures, ...levelResources, paramsBuffer, obstaclesBuffer]) {

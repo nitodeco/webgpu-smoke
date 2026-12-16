@@ -41,8 +41,8 @@ export const DEFAULT_SCENE_ID: SceneId = "open-field";
 
 const EMITTER_FLOOR_GAP_IN_CELLS = 2;
 const EMITTER_WALL_MARGIN_IN_CELLS = 1;
-const EMITTER_WOBBLE = 0.2;
-const EMITTER_WOBBLE_FREQUENCIES = [0.9, 0.63] as const;
+const EMITTER_WOBBLE = 0.45;
+const EMITTER_WOBBLE_FREQUENCIES = [4.9, 3.63] as const;
 const DEFAULT_EMITTER_DIRECTION: Vector = [0, 1, 0];
 
 const normalizeVector = ([x, y, z]: Vector): Vector => {
@@ -395,5 +395,7 @@ export const getSceneEmitterParams = (
     dirZ * emitterSpeed + Math.cos(timeInSeconds * wobbleZ) * EMITTER_WOBBLE * emitterSpeed,
   ];
 
-  return { emitterPosition, emitterVelocity };
+  const [centerX, centerY, centerZ] = emitterPosition;
+
+  return { emitterPosition: [centerX - 0.5, centerY - 0.5, centerZ - 0.5], emitterVelocity };
 };

@@ -31,3 +31,10 @@ fn boundaryFade(uv: vec3f) -> f32 {
   let topFade = smoothstep(0.0, TOP_FADE_FRACTION, domeTop - uv.y);
   return topFade * radialFade;
 }
+
+fn opticalDensity(smoke: vec4f) -> f32 {
+  let phase = smoke.zw / max(smoke.x, 0.004);
+  let folds = sin(phase * vec2f(13.0, 19.0));
+  let variation = 1.0 + dot(folds, vec2f(0.48, 0.32));
+  return smoke.x * mix(0.35, 1.0, smoothstep(0.0, 0.06, smoke.x)) * variation;
+}

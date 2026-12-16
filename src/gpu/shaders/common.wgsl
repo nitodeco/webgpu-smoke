@@ -89,7 +89,8 @@ fn cornerRange(field: texture_3d<f32>, texel: vec3f) -> array<vec4f, 2> {
 
 fn emitterFalloff(params: Params, position: vec3f) -> f32 {
   let distanceToEmitter = distance(position, params.emitterPosition);
-  return 1.0 - smoothstep(0.6 * params.emitterRadius, params.emitterRadius, distanceToEmitter);
+  let radius = max(params.emitterRadius, 1.15);
+  return 1.0 - smoothstep(0.6 * radius, radius, distanceToEmitter);
 }
 
 fn hash(value: vec4u) -> f32 {

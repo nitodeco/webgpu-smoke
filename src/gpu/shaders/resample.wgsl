@@ -29,7 +29,7 @@ fn resampleScalars(@builtin(global_invocation_id) id: vec3u) {
   let sampled = textureSampleLevel(sourceField, linearSampler, uv, 0.0);
   let density = max(sanitize(sampled.x, MAX_SCALAR), 0.0);
   let temperature = max(sanitize(sampled.y, MAX_SCALAR), 0.0);
-  textureStore(targetField, vec3i(id), vec4f(density, temperature, 0.0, 0.0));
+  textureStore(targetField, vec3i(id), vec4f(density, temperature, sampled.zw));
 }
 
 @compute @workgroup_size(WORKGROUP_SIZE_X, WORKGROUP_SIZE_Y, WORKGROUP_SIZE_Z)

@@ -35,7 +35,8 @@ export type Renderer = {
 };
 
 const VIEW_BYTE_SIZE = 112;
-const FLOOR_MAX_ANISOTROPY = 16;
+const FLOOR_MAX_ANISOTROPY = 4;
+const EMPTY_BOUNDS = new Uint32Array(6);
 const LIGHT_WORKGROUP_SIZE: GridSize = [8, 4, 4];
 
 const createRenderBindGroups = (
@@ -48,6 +49,7 @@ const createRenderBindGroups = (
   obstacles: GPUBufferBinding,
   sceneTextures: SceneTextures,
   surfaceSampler: GPUSampler,
+  bounds: GPUBufferBinding,
 ) => {
   const floorAlbedoView = sceneTextures.floor.albedo.createView();
   const floorNormalView = sceneTextures.floor.normal.createView();
@@ -72,6 +74,7 @@ const createRenderBindGroups = (
       obstacleAlbedoView,
       obstacleNormalView,
       obstacleRoughnessView,
+      bounds,
     ]),
   );
 };
@@ -119,6 +122,12 @@ export const createRenderer = (
     size: VIEW_BYTE_SIZE,
     usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
   });
+  const bounds = {
+    buffer: device.createBuffer({
+      size: EMPTY_BOUNDS.byteLength,
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+    }),
+  };
   const view = { buffer: viewBuffer };
   const obstacles = { buffer: obstaclesBuffer };
   const rendererHeader = `${getShaderSource("view")}\n${getShaderSource("obstaclesCommon")}`;
@@ -141,6 +150,7 @@ export const createRenderer = (
       linearSampler,
       lightView,
       obstacles,
+      bounds,
     ]),
   );
   const bindingState = {
@@ -154,12 +164,14 @@ export const createRenderer = (
       obstacles,
       initialSceneTextures,
       floorSampler,
+      bounds,
     ),
   };
   const lightWorkgroups = dispatch(lightSize, LIGHT_WORKGROUP_SIZE);
 
   return {
     writeView: (params) => {
+      device.queue.writeBuffer(bounds.buffer, 0, EMPTY_BOUNDS);
       device.queue.writeBuffer(viewBuffer, 0, packView(params));
     },
     setSceneTextures: (sceneTextures) => {
@@ -173,6 +185,7 @@ export const createRenderer = (
         obstacles,
         sceneTextures,
         floorSampler,
+        bounds,
       );
     },
     encodeLight: (pass, stateIndex) => {
@@ -194,6 +207,7 @@ export const createRenderer = (
       }
     },
     destroy: () => {
+      bounds.buffer.destroy();
       light.destroy();
       viewBuffer.destroy();
     },

@@ -22,10 +22,18 @@ const readTimestamps = async (readBuffer: GPUBuffer): Promise<GpuTiming> => {
   );
   readBuffer.unmap();
   const computeInMs = Number(computeEnd - computeStart) / NANOSECONDS_PER_MILLISECOND;
-  const renderInMs = Number(renderEnd - renderStart) / NANOSECONDS_PER_MILLISECOND;
+  // Some drivers timestamp overlapping passes. Only attribute uncovered time to rendering.
+  const overlap = Math.max(
+    0,
+    Number(
+      (computeEnd < renderEnd ? computeEnd : renderEnd) -
+        (computeStart > renderStart ? computeStart : renderStart),
+    ),
+  );
+  const renderInMs = (Number(renderEnd - renderStart) - overlap) / NANOSECONDS_PER_MILLISECOND;
 
   return {
-    totalInMs: computeInMs + renderInMs,
+    totalInMs: renderInMs + computeInMs,
     computeInMs,
     renderInMs,
   };

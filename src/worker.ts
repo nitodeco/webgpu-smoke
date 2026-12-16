@@ -112,9 +112,10 @@ const DOMAIN_WIDTH_IN_UNITS = 4;
 const HEIGHT_TO_WIDTH_RATIO = 1.5;
 const VORTICITY_REFERENCE_CELLS_PER_UNIT = 64;
 const MAX_STEP_IN_SECONDS = 1 / 30;
-const MAX_SUBSTEP_IN_SECONDS = 1 / 40;
+const TARGET_FRAME_IN_SECONDS = 1 / 60;
 const MAX_SUBSTEPS = 4;
-const TARGET_CFL_IN_UNITS = 0.08;
+const TARGET_TRAVEL_IN_CELLS = 2.2;
+const CONFINEMENT_SCALE = 0.6;
 const MIN_THERMAL_LIFT = 0.25;
 const STATS_INTERVAL_IN_MS = 500;
 const MS_PER_SECOND = 1_000;
@@ -336,8 +337,11 @@ const getSubstepCount = (settings: Settings, dtInSeconds: number): number => {
     buoyancySpeedInUnitsPerSecond,
     maxWindSpeedInUnitsPerSecond,
   );
-  const byTime = Math.ceil(dtInSeconds / MAX_SUBSTEP_IN_SECONDS);
-  const byCfl = Math.ceil((dtInSeconds * speedInUnitsPerSecond) / TARGET_CFL_IN_UNITS);
+  const byTime = Math.ceil(dtInSeconds / MAX_STEP_IN_SECONDS);
+  const byCfl = Math.ceil(
+    (dtInSeconds * speedInUnitsPerSecond * state.currentResolution) /
+      (DOMAIN_WIDTH_IN_UNITS * TARGET_TRAVEL_IN_CELLS),
+  );
 
   return Math.min(MAX_SUBSTEPS, Math.max(1, byTime, byCfl));
 };
@@ -481,7 +485,10 @@ const writeUniforms = (
     frame: state.frame,
     dt: substepDtInSeconds,
     time: state.timeInSeconds,
-    vorticity: (settings.vorticity * cellsPerUnit) / VORTICITY_REFERENCE_CELLS_PER_UNIT,
+    vorticity:
+      settings.vorticity *
+      Math.sqrt(cellsPerUnit / VORTICITY_REFERENCE_CELLS_PER_UNIT) *
+      CONFINEMENT_SCALE,
     buoyancy: settings.buoyancy * cellsPerUnit,
     densityWeight: settings.densityWeight,
     densityDecay: settings.densityDecay,
@@ -550,9 +557,16 @@ const reportStats = (engine: Engine, timestampInMs: number) => {
   state.statsWindowStartInMs = timestampInMs;
 };
 
-const trackFrameCompletion = async (device: GPUDevice) => {
+const trackFrameCompletion = async (device: GPUDevice, shouldMeasureLatency: boolean) => {
+  const submittedInMs = performance.now();
+  const generation = state.engineGeneration;
   await device.queue.onSubmittedWorkDone();
   state.framesInFlight -= 1;
+
+  if (shouldMeasureLatency && generation === state.engineGeneration) {
+    const completedInMs = performance.now();
+    queueAutoResize(completedInMs - submittedInMs, completedInMs);
+  }
 };
 
 const renderFrame = (timestampInMs: number) => {
@@ -630,15 +644,18 @@ const renderFrame = (timestampInMs: number) => {
   maybeTimer?.resolve(encoder);
   device.queue.submit([encoder.finish()]);
   state.framesInFlight += 1;
-  void trackFrameCompletion(device);
+  void trackFrameCompletion(device, !maybeTimer && isStepping && !maybeRetired);
 
   if (maybeRetired) {
     void destroyWhenWorkDone(device, maybeRetired.simulation, maybeRetired.renderer);
   }
 
   const submissionGeneration = state.engineGeneration;
-  const targetSubstepCount = getSubstepCount(settings, MAX_STEP_IN_SECONDS * settings.timeScale);
-  const substepScale = targetSubstepCount / substepCount;
+  const targetSubstepCount = getSubstepCount(
+    settings,
+    TARGET_FRAME_IN_SECONDS * settings.timeScale,
+  );
+  const substepScale = Math.max(1, targetSubstepCount / substepCount);
   maybeTimer?.read(({ totalInMs, computeInMs, renderInMs }) => {
     if (state.engineGeneration !== submissionGeneration) {
       return;
@@ -650,10 +667,6 @@ const renderFrame = (timestampInMs: number) => {
       queueAutoResize(computeInMs * substepScale + renderInMs, performance.now());
     }
   });
-
-  if (!maybeTimer && isStepping && elapsedInMs > 0 && !maybeRetired) {
-    queueAutoResize(elapsedInMs, timestampInMs);
-  }
 
   if (isStepping) {
     state.stateIndex = nextStateIndex;
