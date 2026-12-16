@@ -47,8 +47,8 @@ fn traceSolid(
   dt: f32,
   size: vec3i,
 ) -> SolidTrace {
-  let target = trace(centered, linearSampler, start, dt);
-  let delta = target - start;
+  let traced = trace(centered, linearSampler, start, dt);
+  let delta = traced - start;
   let stepCount = clamp(u32(ceil(length(delta) * 2.0)), 1u, MAX_SOLID_TRACE_STEPS);
   for (var step = 1u; step <= stepCount; step++) {
     let candidate = start + delta * (f32(step) / f32(stepCount));
@@ -57,5 +57,5 @@ fn traceSolid(
       return SolidTrace(vec3f(cell), true);
     }
   }
-  return SolidTrace(target, false);
+  return SolidTrace(traced, false);
 }

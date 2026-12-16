@@ -12,7 +12,7 @@ const SKY_TOP = vec3f(0.1, 0.12, 0.16);
 const SKY_BOTTOM = vec3f(0.02, 0.022, 0.028);
 const FLOOR_COLOR = vec3f(0.11, 0.105, 0.1);
 const FLOOR_FADE_PER_EXTENT = 0.14;
-const OBSTACLE_COLOR = vec3f(0.42, 0.44, 0.48);
+const OBSTACLE_COLOR = vec3f(0.24, 0.25, 0.28);
 const SELECTION_COLOR = vec3f(0.95, 0.74, 0.42);
 const OBSTACLE_RAY_MIN_T = 1.0e-4;
 const OBSTACLE_SHADOW_BIAS = 1.0e-3;
@@ -94,8 +94,18 @@ fn shadeObstacle(
   cellsPerUnit: f32,
 ) -> vec3f {
   let lightSamplePos = hitPosition + normal * (2.5 / cellsPerUnit);
-  let lightCoord = clamp(toTextureCoordinate(lightSamplePos), vec3f(0.0), vec3f(1.0));
-  let lightSample = textureSampleLevel(light, linearSampler, lightCoord, 0.0);
+  let sampleCoord = toTextureCoordinate(lightSamplePos);
+  let isInsideBox = all(sampleCoord >= vec3f(0.0)) && all(sampleCoord <= vec3f(1.0));
+  var lightSample = vec2f(1.0, 1.0);
+  if (isInsideBox) {
+    lightSample = textureSampleLevel(light, linearSampler, sampleCoord, 0.0).xy;
+  } else {
+    let shadowRay = intersectBox(lightSamplePos, view.lightDirection, view.boxExtent);
+    if (shadowRay.y > max(shadowRay.x, 0.0)) {
+      let entry = lightSamplePos + view.lightDirection * max(shadowRay.x, 0.0);
+      lightSample.x = textureSampleLevel(light, linearSampler, toTextureCoordinate(entry), 0.0).x;
+    }
+  }
   let isShadowed = isOccludedByObstacles(
     hitPosition + normal * OBSTACLE_SHADOW_BIAS,
     view.lightDirection,
@@ -109,8 +119,10 @@ fn shadeObstacle(
   let specular = LIGHT_COLOR * (pow(max(dot(normal, halfVector), 0.0), 48.0) * 0.14 * keyShadow * view.lightIntensity / PI);
   let hemisphere = normal.y * 0.5 + 0.5;
   let ambient = SKY_COLOR * (0.14 + 0.22 * hemisphere) * lightSample.y + FLOOR_COLOR * (0.18 * (1.0 - hemisphere));
-  let heatCoord = clamp(toTextureCoordinate(hitPosition + normal * (1.5 / cellsPerUnit)), vec3f(0.0), vec3f(1.0));
-  let nearbyTemp = textureSampleLevel(scalars, linearSampler, heatCoord, 0.0).y;
+  let heatPos = hitPosition + normal * (1.5 / cellsPerUnit);
+  let heatCoord = toTextureCoordinate(heatPos);
+  let isHeatInside = all(heatCoord >= vec3f(0.0)) && all(heatCoord <= vec3f(1.0));
+  let nearbyTemp = select(0.0, textureSampleLevel(scalars, linearSampler, heatCoord, 0.0).y, isHeatInside);
   let fireBounce = incandescence(nearbyTemp) * view.glow * 0.06;
   let fresnel = pow(1.0 - max(dot(normal, -viewDirection), 0.0), 2.5);
   let selectionRim = select(
