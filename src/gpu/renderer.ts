@@ -1,5 +1,6 @@
 import { getShaderSource } from "./shaders";
 import type { Vector } from "./camera";
+import type { FloorTextures } from "./textures";
 import {
   createBindGroup,
   createComputePipeline,
@@ -26,12 +27,44 @@ export type ViewParams = {
 
 export type Renderer = {
   writeView: (params: ViewParams) => void;
+  setFloorTextures: (floorTextures: FloorTextures) => void;
   encodeLight: (pass: GPUComputePassEncoder, stateIndex: 0 | 1) => void;
   encodeRender: (pass: GPURenderPassEncoder, stateIndex: 0 | 1) => void;
   destroy: () => void;
 };
 
 const VIEW_BYTE_SIZE = 112;
+const FLOOR_MAX_ANISOTROPY = 16;
+
+const createRenderBindGroups = (
+  device: GPUDevice,
+  renderPipeline: GPURenderPipeline,
+  view: GPUBufferBinding,
+  scalars: readonly [GPUTexture, GPUTexture],
+  lightView: GPUTextureView,
+  linearSampler: GPUSampler,
+  obstacles: GPUBufferBinding,
+  floorTextures: FloorTextures,
+  floorSampler: GPUSampler,
+) => {
+  const floorAlbedoView = floorTextures.albedo.createView();
+  const floorNormalView = floorTextures.normal.createView();
+  const floorRoughnessView = floorTextures.roughness.createView();
+
+  return scalars.map((texture) =>
+    createBindGroup(device, renderPipeline, [
+      view,
+      texture.createView(),
+      lightView,
+      linearSampler,
+      obstacles,
+      floorAlbedoView,
+      floorNormalView,
+      floorRoughnessView,
+      floorSampler,
+    ]),
+  );
+};
 
 const packView = (params: ViewParams) =>
   new Float32Array([
@@ -58,10 +91,20 @@ export const createRenderer = (
   scalars: readonly [GPUTexture, GPUTexture],
   obstaclesBuffer: GPUBuffer,
   [width, height, depth]: GridSize,
+  initialFloorTextures: FloorTextures,
 ): Renderer => {
   const lightSize: GridSize = [width / 2, height / 2, depth / 2];
   const light = createVolume(device, lightSize, "rgba16float");
+  const lightView = light.createView();
   const linearSampler = device.createSampler({ magFilter: "linear", minFilter: "linear" });
+  const floorSampler = device.createSampler({
+    addressModeU: "repeat",
+    addressModeV: "repeat",
+    magFilter: "linear",
+    minFilter: "linear",
+    mipmapFilter: "linear",
+    maxAnisotropy: FLOOR_MAX_ANISOTROPY,
+  });
   const viewBuffer = device.createBuffer({
     size: VIEW_BYTE_SIZE,
     usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
@@ -86,24 +129,41 @@ export const createRenderer = (
       view,
       texture.createView(),
       linearSampler,
-      light.createView(),
+      lightView,
       obstacles,
     ]),
   );
-  const renderBindGroups = scalars.map((texture) =>
-    createBindGroup(device, renderPipeline, [
+  const bindingState = {
+    renderBindGroups: createRenderBindGroups(
+      device,
+      renderPipeline,
       view,
-      texture.createView(),
-      light.createView(),
+      scalars,
+      lightView,
       linearSampler,
       obstacles,
-    ]),
-  );
+      initialFloorTextures,
+      floorSampler,
+    ),
+  };
   const lightWorkgroups = dispatch(lightSize);
 
   return {
     writeView: (params) => {
       device.queue.writeBuffer(viewBuffer, 0, packView(params));
+    },
+    setFloorTextures: (floorTextures) => {
+      bindingState.renderBindGroups = createRenderBindGroups(
+        device,
+        renderPipeline,
+        view,
+        scalars,
+        lightView,
+        linearSampler,
+        obstacles,
+        floorTextures,
+        floorSampler,
+      );
     },
     encodeLight: (pass, stateIndex) => {
       const maybeBindGroup = lightBindGroups.at(stateIndex);
@@ -115,7 +175,7 @@ export const createRenderer = (
       }
     },
     encodeRender: (pass, stateIndex) => {
-      const maybeBindGroup = renderBindGroups.at(stateIndex);
+      const maybeBindGroup = bindingState.renderBindGroups.at(stateIndex);
 
       if (maybeBindGroup) {
         pass.setPipeline(renderPipeline);

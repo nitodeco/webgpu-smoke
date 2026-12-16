@@ -43,6 +43,10 @@ src/
   gpu/shaders/       WGSL for every pass
 ```
 
+## Credits
+
+- Ground concrete texture: [Concrete 042 A](https://ambientcg.com/a/Concrete042A) from [ambientCG](https://ambientcg.com), licensed under [CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/).
+
 ## License
 
 [MIT](LICENSE)

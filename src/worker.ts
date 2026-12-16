@@ -10,10 +10,14 @@ import {
   type Orbit,
   type Vector,
 } from "./gpu/camera";
-import type { GridSize } from "./gpu/compute";
 import { createRenderer, type Renderer } from "./gpu/renderer";
 import { createResampler, type Resampler } from "./gpu/resample";
-import { createSimulation, type Simulation } from "./gpu/simulation";
+import { createSimulation, type GridSize, type Simulation } from "./gpu/simulation";
+import {
+  createPlaceholderFloorTextures,
+  loadFloorTextures,
+  type FloorTextures,
+} from "./gpu/textures";
 import { createGpuTimer, type GpuTimer } from "./gpu/timer";
 import {
   clampCenterToDomain,
@@ -37,6 +41,7 @@ type Engine = {
   format: GPUTextureFormat;
   maybeTimer: GpuTimer | undefined;
   resampler: Resampler;
+  floorTextures: FloorTextures;
   simulation: Simulation;
   renderer: Renderer;
 };
@@ -290,6 +295,7 @@ const buildEngine = (
   context: GPUCanvasContext,
   format: GPUTextureFormat,
   resolution: number,
+  floorTextures: FloorTextures,
 ): Engine => {
   const simulation = createSimulation(device, getGridSize(resolution));
 
@@ -299,6 +305,7 @@ const buildEngine = (
     format,
     maybeTimer: createGpuTimer(device),
     resampler: createResampler(device),
+    floorTextures,
     simulation,
     renderer: createRenderer(
       device,
@@ -306,6 +313,7 @@ const buildEngine = (
       simulation.scalars,
       simulation.obstaclesBuffer,
       simulation.size,
+      floorTextures,
     ),
   };
 };
@@ -343,6 +351,7 @@ const applyPendingResize = (engine: Engine): RetiredResources | undefined => {
     simulation.scalars,
     simulation.obstaclesBuffer,
     simulation.size,
+    engine.floorTextures,
   );
   state.currentResolution = resolution;
   state.stateIndex = 0;
@@ -575,6 +584,27 @@ const renderFrame = (timestampInMs: number) => {
   requestAnimationFrame(renderFrame);
 };
 
+const loadAndApplyFloorTextures = async (device: GPUDevice) => {
+  try {
+    const loadedTextures = await loadFloorTextures(device);
+    const { maybeEngine } = state;
+
+    if (!maybeEngine || maybeEngine.device !== device) {
+      loadedTextures.destroy();
+
+      return;
+    }
+
+    const previousTextures = maybeEngine.floorTextures;
+    maybeEngine.floorTextures = loadedTextures;
+    maybeEngine.renderer.setFloorTextures(loadedTextures);
+    await device.queue.onSubmittedWorkDone();
+    previousTextures.destroy();
+  } catch (error: unknown) {
+    console.error("Failed to load floor textures, keeping flat floor fallback:", error);
+  }
+};
+
 const reportDeviceLoss = async (device: GPUDevice) => {
   const info = await device.lost;
   post({ type: "error", message: `GPU device lost: ${info.message}` });
@@ -614,7 +644,14 @@ const initialize = async ({ canvas, settings, width, height }: MessageByType["in
   void reportDeviceLoss(device);
   const initialResolution = getInitialResolution(settings.resolution);
   state.currentResolution = initialResolution;
-  state.maybeEngine = buildEngine(device, maybeContext, format, initialResolution);
+  state.maybeEngine = buildEngine(
+    device,
+    maybeContext,
+    format,
+    initialResolution,
+    createPlaceholderFloorTextures(device),
+  );
+  void loadAndApplyFloorTextures(device);
   const initialBoxExtent = getBoxExtent(state.maybeEngine.simulation.size);
   state.obstacles = createDefaultObstacles(initialBoxExtent);
   state.nextObstacleId = state.obstacles.length + 1;

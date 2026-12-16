@@ -3,6 +3,10 @@
 @group(0) @binding(2) var light: texture_3d<f32>;
 @group(0) @binding(3) var linearSampler: sampler;
 @group(0) @binding(4) var<uniform> obstacles: ObstacleData;
+@group(0) @binding(5) var floorAlbedo: texture_2d<f32>;
+@group(0) @binding(6) var floorNormal: texture_2d<f32>;
+@group(0) @binding(7) var floorRoughness: texture_2d<f32>;
+@group(0) @binding(8) var floorSampler: sampler;
 
 const ALBEDO = 0.92;
 const PHASE_ASYMMETRY = 0.35;
@@ -10,13 +14,26 @@ const LIGHT_COLOR = vec3f(1.0, 0.94, 0.85);
 const SKY_COLOR = vec3f(0.32, 0.4, 0.55);
 const SKY_TOP = vec3f(0.1, 0.12, 0.16);
 const SKY_BOTTOM = vec3f(0.02, 0.022, 0.028);
-const FLOOR_COLOR = vec3f(0.11, 0.105, 0.1);
 const FLOOR_FADE_PER_EXTENT = 0.14;
 const OBSTACLE_COLOR = vec3f(0.24, 0.25, 0.28);
 const SELECTION_COLOR = vec3f(0.95, 0.74, 0.42);
 const OBSTACLE_RAY_MIN_T = 1.0e-4;
 const OBSTACLE_SHADOW_BIAS = 1.0e-3;
 const OBSTACLE_MAX_T = 1.0e6;
+// Treat domain height (1 world unit) as 4 m and each concrete tile as 2 m x 2 m.
+const FLOOR_TILES_PER_UNIT = 2.0;
+const FLOOR_DETAIL_SCALE = 0.61803399;
+const FLOOR_DETAIL_COS = 0.60181502;
+const FLOOR_DETAIL_SIN = 0.79863551;
+const FLOOR_DETAIL_OFFSET = vec2f(0.37, 0.71);
+const FLOOR_MEAN_ALBEDO = vec3f(0.118, 0.109, 0.098);
+const FLOOR_ALBEDO_TINT = vec3f(0.68, 0.71, 0.76);
+const FLOOR_NORMAL_STRENGTH = 1.25;
+const FLOOR_MIN_ROUGHNESS = 0.35;
+const FLOOR_F0 = 0.035;
+const FLOOR_MACRO_FREQUENCY = 0.2;
+const FLOOR_MACRO_AMPLITUDE = 0.12;
+const FLOOR_BLEND_FREQUENCY = 0.31;
 const EMPTY_DENSITY = 1.0e-3;
 const EMPTY_STEP_SCALE = 2.0;
 const MIN_TRANSMITTANCE = 0.004;
@@ -62,14 +79,88 @@ fn toTextureCoordinate(position: vec3f) -> vec3f {
   return (position + view.boxExtent) / (2.0 * view.boxExtent);
 }
 
-fn background(origin: vec3f, direction: vec3f) -> vec3f {
+fn hash21(cell: vec2f) -> f32 {
+  var folded = fract(vec3f(cell.x, cell.y, cell.x) * 0.1031);
+  folded += dot(folded, folded.yzx + 33.33);
+  return fract((folded.x + folded.y) * folded.z);
+}
+
+fn valueNoise2d(point: vec2f) -> f32 {
+  let cell = floor(point);
+  let fraction = fract(point);
+  let smoothFraction = fraction * fraction * (3.0 - 2.0 * fraction);
+  let bottomLeft = hash21(cell);
+  let bottomRight = hash21(cell + vec2f(1.0, 0.0));
+  let topLeft = hash21(cell + vec2f(0.0, 1.0));
+  let topRight = hash21(cell + vec2f(1.0, 1.0));
+  return mix(
+    mix(bottomLeft, bottomRight, smoothFraction.x),
+    mix(topLeft, topRight, smoothFraction.x),
+    smoothFraction.y,
+  );
+}
+
+fn background(origin: vec3f, rayVector: vec3f, direction: vec3f) -> vec3f {
   let sky = mix(SKY_BOTTOM, SKY_TOP, saturate(direction.y * 0.5 + 0.5));
-  let floorDistance = (-view.boxExtent.y - origin.y) / direction.y;
-  if (direction.y >= 0.0 || floorDistance <= 0.0) {
+  let planeParameter = (-view.boxExtent.y - origin.y) / rayVector.y;
+  if (rayVector.y >= 0.0 || planeParameter <= 0.0) {
     return sky;
   }
 
-  let hit = origin + direction * floorDistance;
+  let hit = origin + rayVector * planeParameter;
+  let pixelScale = 2.0 * view.tanHalfFov / view.resolution.y;
+  let dRayDx = view.cameraRight * pixelScale;
+  let dRayDy = -view.cameraUp * pixelScale;
+  let dHitDx = (dRayDx.xz - rayVector.xz * (dRayDx.y / rayVector.y)) * planeParameter;
+  let dHitDy = (dRayDy.xz - rayVector.xz * (dRayDy.y / rayVector.y)) * planeParameter;
+
+  let uvPrimary = hit.xz * FLOOR_TILES_PER_UNIT;
+  let dUvPrimaryDx = dHitDx * FLOOR_TILES_PER_UNIT;
+  let dUvPrimaryDy = dHitDy * FLOOR_TILES_PER_UNIT;
+
+  let detailBasis = mat2x2f(
+    vec2f(FLOOR_DETAIL_COS, FLOOR_DETAIL_SIN),
+    vec2f(-FLOOR_DETAIL_SIN, FLOOR_DETAIL_COS),
+  ) * FLOOR_DETAIL_SCALE;
+  let uvDetail = detailBasis * uvPrimary + FLOOR_DETAIL_OFFSET;
+  let dUvDetailDx = detailBasis * dUvPrimaryDx;
+  let dUvDetailDy = detailBasis * dUvPrimaryDy;
+
+  let blendWeight = mix(0.3, 0.7, valueNoise2d(hit.xz * FLOOR_BLEND_FREQUENCY));
+  let varianceScale = inverseSqrt(
+    blendWeight * blendWeight + (1.0 - blendWeight) * (1.0 - blendWeight),
+  );
+  let macroNoise = valueNoise2d(hit.xz * FLOOR_MACRO_FREQUENCY + vec2f(19.4, 7.2)) * 0.65
+    + valueNoise2d(hit.xz * (FLOOR_MACRO_FREQUENCY * 2.3) + vec2f(4.7, 31.8)) * 0.35;
+  let macroVariation = 1.0 + (macroNoise * 2.0 - 1.0) * FLOOR_MACRO_AMPLITUDE;
+
+  let albedoPrimary = textureSampleGrad(floorAlbedo, floorSampler, uvPrimary, dUvPrimaryDx, dUvPrimaryDy).rgb;
+  let albedoDetail = textureSampleGrad(floorAlbedo, floorSampler, uvDetail, dUvDetailDx, dUvDetailDy).rgb;
+  let blendedAlbedo = mix(albedoPrimary, albedoDetail, blendWeight);
+  let restoredAlbedo = max(
+    FLOOR_MEAN_ALBEDO + (blendedAlbedo - FLOOR_MEAN_ALBEDO) * varianceScale,
+    vec3f(0.01),
+  );
+  let albedo = restoredAlbedo * FLOOR_ALBEDO_TINT * macroVariation;
+
+  let normalSamplePrimary = textureSampleGrad(floorNormal, floorSampler, uvPrimary, dUvPrimaryDx, dUvPrimaryDy).xyz * 2.0 - 1.0;
+  let normalSampleDetail = textureSampleGrad(floorNormal, floorSampler, uvDetail, dUvDetailDx, dUvDetailDy).xyz * 2.0 - 1.0;
+  let worldNormalPrimary = vec3f(normalSamplePrimary.x, normalSamplePrimary.z, -normalSamplePrimary.y);
+  let worldNormalDetail = vec3f(
+    FLOOR_DETAIL_COS * normalSampleDetail.x - FLOOR_DETAIL_SIN * normalSampleDetail.y,
+    normalSampleDetail.z,
+    -FLOOR_DETAIL_SIN * normalSampleDetail.x - FLOOR_DETAIL_COS * normalSampleDetail.y,
+  );
+  let blendedNormal = mix(worldNormalPrimary, worldNormalDetail, blendWeight);
+  let normalScale = FLOOR_NORMAL_STRENGTH * varianceScale;
+  let normal = normalize(
+    vec3f(blendedNormal.x * normalScale, max(blendedNormal.y, 1.0e-3), blendedNormal.z * normalScale),
+  );
+
+  let roughnessPrimary = textureSampleGrad(floorRoughness, floorSampler, uvPrimary, dUvPrimaryDx, dUvPrimaryDy).r;
+  let roughnessDetail = textureSampleGrad(floorRoughness, floorSampler, uvDetail, dUvDetailDx, dUvDetailDy).r;
+  let roughness = clamp(mix(roughnessPrimary, roughnessDetail, blendWeight), FLOOR_MIN_ROUGHNESS, 1.0);
+
   let shadowRay = intersectBox(hit, view.lightDirection, view.boxExtent);
   var shadow = 1.0;
   if (shadowRay.y > max(shadowRay.x, 0.0)) {
@@ -79,8 +170,30 @@ fn background(origin: vec3f, direction: vec3f) -> vec3f {
   if (isOccludedByObstacles(hit, view.lightDirection, OBSTACLE_SHADOW_BIAS, OBSTACLE_MAX_T)) {
     shadow = 0.0;
   }
-  let diffuse = max(view.lightDirection.y, 0.0) * shadow * view.lightIntensity / PI;
-  let lit = FLOOR_COLOR * (LIGHT_COLOR * diffuse + SKY_COLOR * 0.25);
+
+  let viewDir = -direction;
+  let nDotL = max(dot(normal, view.lightDirection), 0.0);
+  let nDotV = max(dot(normal, viewDir), 1.0e-4);
+  let halfVector = normalize(view.lightDirection + viewDir);
+  let nDotH = max(dot(normal, halfVector), 0.0);
+  let vDotH = max(dot(viewDir, halfVector), 0.0);
+
+  let fresnel = FLOOR_F0 + (1.0 - FLOOR_F0) * pow(1.0 - vDotH, 5.0);
+  let alpha = roughness * roughness;
+  let alphaSquared = alpha * alpha;
+  let ndfDenominator = nDotH * nDotH * (alphaSquared - 1.0) + 1.0;
+  let ndf = alphaSquared / (PI * ndfDenominator * ndfDenominator);
+  let smithK = (roughness + 1.0) * (roughness + 1.0) * 0.125;
+  let visibility = 0.25 / ((nDotL * (1.0 - smithK) + smithK) * (nDotV * (1.0 - smithK) + smithK));
+  let directDiffuse = albedo * ((1.0 - fresnel) / PI);
+  let directSpecular = vec3f(ndf * visibility * fresnel);
+  let direct = LIGHT_COLOR * (view.lightIntensity * shadow * nDotL) * (directDiffuse + directSpecular);
+
+  let skyDiffuse = albedo * SKY_COLOR * (0.25 * (0.5 + 0.5 * normal.y));
+  let skyFresnel = FLOOR_F0 + (max(1.0 - roughness, FLOOR_F0) - FLOOR_F0) * pow(1.0 - nDotV, 5.0);
+  let skySpecular = SKY_COLOR * (0.14 * skyFresnel * (1.0 - roughness * 0.6));
+  let lit = direct + skyDiffuse + skySpecular;
+
   let horizontalExtent = max(view.boxExtent.x, view.boxExtent.z);
   let fade = exp(-FLOOR_FADE_PER_EXTENT * length(hit.xz) / max(horizontalExtent, 1.0e-3));
   return mix(sky, lit, fade);
@@ -118,7 +231,7 @@ fn shadeObstacle(
   let halfVector = normalize(view.lightDirection - viewDirection);
   let specular = LIGHT_COLOR * (pow(max(dot(normal, halfVector), 0.0), 48.0) * 0.14 * keyShadow * view.lightIntensity / PI);
   let hemisphere = normal.y * 0.5 + 0.5;
-  let ambient = SKY_COLOR * (0.14 + 0.22 * hemisphere) * lightSample.y + FLOOR_COLOR * (0.18 * (1.0 - hemisphere));
+  let ambient = SKY_COLOR * (0.14 + 0.22 * hemisphere) * lightSample.y + FLOOR_MEAN_ALBEDO * (0.18 * (1.0 - hemisphere));
   let heatPos = hitPosition + normal * (1.5 / cellsPerUnit);
   let heatCoord = toTextureCoordinate(heatPos);
   let isHeatInside = all(heatCoord >= vec3f(0.0)) && all(heatCoord <= vec3f(1.0));
@@ -141,11 +254,11 @@ fn toneMap(color: vec3f) -> vec3f {
 @fragment
 fn fragmentMain(input: Varyings) -> @location(0) vec4f {
   let aspect = view.resolution.x / view.resolution.y;
-  let direction = normalize(
+  let rayVector =
     view.cameraForward
       + view.cameraRight * input.ndc.x * aspect * view.tanHalfFov
-      + view.cameraUp * input.ndc.y * view.tanHalfFov,
-  );
+      + view.cameraUp * input.ndc.y * view.tanHalfFov;
+  let direction = normalize(rayVector);
   let origin = view.cameraPosition;
   let size = vec3f(textureDimensions(scalars));
   let cellsPerUnit = size.y / (2.0 * view.boxExtent.y);
@@ -166,7 +279,7 @@ fn fragmentMain(input: Varyings) -> @location(0) vec4f {
     );
     marchEnd = min(span.y, obstacleHit.t);
   } else {
-    surfaceColor = background(origin, direction);
+    surfaceColor = background(origin, rayVector, direction);
   }
 
   let marchStart = max(span.x, 0.0);

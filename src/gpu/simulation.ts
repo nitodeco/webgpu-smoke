@@ -10,6 +10,8 @@ import {
 } from "./compute";
 import { OBSTACLE_BUFFER_BYTE_SIZE, packObstacles, type ObstacleWithVelocity } from "../obstacles";
 
+export type { GridSize };
+
 export type SimulationParams = {
   frame: number;
   dt: number;
