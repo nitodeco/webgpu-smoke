@@ -128,7 +128,13 @@ const buildEngine = (
     format,
     maybeTimer: createGpuTimer(device),
     simulation,
-    renderer: createRenderer(device, format, simulation.scalars, simulation.size),
+    renderer: createRenderer(
+      device,
+      format,
+      simulation.scalars,
+      simulation.obstaclesBuffer,
+      simulation.size,
+    ),
   };
 };
 

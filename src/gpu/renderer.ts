@@ -56,6 +56,7 @@ export const createRenderer = (
   device: GPUDevice,
   format: GPUTextureFormat,
   scalars: readonly [GPUTexture, GPUTexture],
+  obstaclesBuffer: GPUBuffer,
   [width, height, depth]: GridSize,
 ): Renderer => {
   const lightSize: GridSize = [width / 2, height / 2, depth / 2];
@@ -66,12 +67,14 @@ export const createRenderer = (
     usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
   });
   const view = { buffer: viewBuffer };
+  const obstacles = { buffer: obstaclesBuffer };
+  const rendererHeader = `${getShaderSource("view")}\n${getShaderSource("obstaclesCommon")}`;
   const lightPipeline = createComputePipeline(
     device,
-    `${getShaderSource("view")}\n${getShaderSource("light")}`,
+    `${rendererHeader}\n${getShaderSource("light")}`,
   );
   const renderModule = device.createShaderModule({
-    code: `${getShaderSource("view")}\n${getShaderSource("render")}`,
+    code: `${rendererHeader}\n${getShaderSource("render")}`,
   });
   const renderPipeline = device.createRenderPipeline({
     layout: "auto",
@@ -84,6 +87,7 @@ export const createRenderer = (
       texture.createView(),
       linearSampler,
       light.createView(),
+      obstacles,
     ]),
   );
   const renderBindGroups = scalars.map((texture) =>
@@ -92,6 +96,7 @@ export const createRenderer = (
       texture.createView(),
       light.createView(),
       linearSampler,
+      obstacles,
     ]),
   );
   const lightWorkgroups = dispatch(lightSize);

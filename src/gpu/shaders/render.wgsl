@@ -2,6 +2,7 @@
 @group(0) @binding(1) var scalars: texture_3d<f32>;
 @group(0) @binding(2) var light: texture_3d<f32>;
 @group(0) @binding(3) var linearSampler: sampler;
+@group(0) @binding(4) var<uniform> obstacles: ObstacleData;
 
 const ALBEDO = 0.92;
 const PHASE_ASYMMETRY = 0.35;
@@ -11,6 +12,11 @@ const SKY_TOP = vec3f(0.1, 0.12, 0.16);
 const SKY_BOTTOM = vec3f(0.02, 0.022, 0.028);
 const FLOOR_COLOR = vec3f(0.11, 0.105, 0.1);
 const FLOOR_FADE_PER_EXTENT = 0.14;
+const OBSTACLE_COLOR = vec3f(0.42, 0.44, 0.48);
+const SELECTION_COLOR = vec3f(0.95, 0.74, 0.42);
+const OBSTACLE_RAY_MIN_T = 1.0e-4;
+const OBSTACLE_SHADOW_BIAS = 1.0e-3;
+const OBSTACLE_MAX_T = 1.0e6;
 const EMPTY_DENSITY = 1.0e-3;
 const EMPTY_STEP_SCALE = 2.0;
 const MIN_TRANSMITTANCE = 0.004;
@@ -70,11 +76,49 @@ fn background(origin: vec3f, direction: vec3f) -> vec3f {
     let entry = hit + view.lightDirection * max(shadowRay.x, 0.0);
     shadow = textureSampleLevel(light, linearSampler, toTextureCoordinate(entry), 0.0).x;
   }
+  if (isOccludedByObstacles(hit, view.lightDirection, OBSTACLE_SHADOW_BIAS, OBSTACLE_MAX_T)) {
+    shadow = 0.0;
+  }
   let diffuse = max(view.lightDirection.y, 0.0) * shadow * view.lightIntensity / PI;
   let lit = FLOOR_COLOR * (LIGHT_COLOR * diffuse + SKY_COLOR * 0.25);
   let horizontalExtent = max(view.boxExtent.x, view.boxExtent.z);
   let fade = exp(-FLOOR_FADE_PER_EXTENT * length(hit.xz) / max(horizontalExtent, 1.0e-3));
   return mix(sky, lit, fade);
+}
+
+fn shadeObstacle(
+  hitPosition: vec3f,
+  normal: vec3f,
+  viewDirection: vec3f,
+  obstacleIndex: i32,
+  cellsPerUnit: f32,
+) -> vec3f {
+  let lightSamplePos = hitPosition + normal * (2.5 / cellsPerUnit);
+  let lightCoord = clamp(toTextureCoordinate(lightSamplePos), vec3f(0.0), vec3f(1.0));
+  let lightSample = textureSampleLevel(light, linearSampler, lightCoord, 0.0);
+  let isShadowed = isOccludedByObstacles(
+    hitPosition + normal * OBSTACLE_SHADOW_BIAS,
+    view.lightDirection,
+    OBSTACLE_SHADOW_BIAS,
+    OBSTACLE_MAX_T,
+  );
+  let keyShadow = select(lightSample.x, 0.0, isShadowed);
+  let nDotL = max(dot(normal, view.lightDirection), 0.0);
+  let diffuse = LIGHT_COLOR * (nDotL * keyShadow * view.lightIntensity / PI);
+  let halfVector = normalize(view.lightDirection - viewDirection);
+  let specular = LIGHT_COLOR * (pow(max(dot(normal, halfVector), 0.0), 48.0) * 0.14 * keyShadow * view.lightIntensity / PI);
+  let hemisphere = normal.y * 0.5 + 0.5;
+  let ambient = SKY_COLOR * (0.14 + 0.22 * hemisphere) * lightSample.y + FLOOR_COLOR * (0.18 * (1.0 - hemisphere));
+  let heatCoord = clamp(toTextureCoordinate(hitPosition + normal * (1.5 / cellsPerUnit)), vec3f(0.0), vec3f(1.0));
+  let nearbyTemp = textureSampleLevel(scalars, linearSampler, heatCoord, 0.0).y;
+  let fireBounce = incandescence(nearbyTemp) * view.glow * 0.06;
+  let fresnel = pow(1.0 - max(dot(normal, -viewDirection), 0.0), 2.5);
+  let selectionRim = select(
+    vec3f(0.0),
+    SELECTION_COLOR * (0.12 + 0.55 * fresnel),
+    obstacleIndex == obstacles.selectedIndex,
+  );
+  return OBSTACLE_COLOR * (diffuse + ambient + fireBounce) + specular + selectionRim;
 }
 
 fn toneMap(color: vec3f) -> vec3f {
@@ -91,14 +135,33 @@ fn fragmentMain(input: Varyings) -> @location(0) vec4f {
       + view.cameraUp * input.ndc.y * view.tanHalfFov,
   );
   let origin = view.cameraPosition;
-  let backdrop = background(origin, direction);
-  let span = intersectBox(origin, direction, view.boxExtent);
-  if (span.y <= max(span.x, 0.0)) {
-    return vec4f(toneMap(backdrop), 1.0);
-  }
-
   let size = vec3f(textureDimensions(scalars));
   let cellsPerUnit = size.y / (2.0 * view.boxExtent.y);
+  let floorDistance = (-view.boxExtent.y - origin.y) / direction.y;
+  let obstacleMaxT = select(OBSTACLE_MAX_T, floorDistance, direction.y < 0.0 && floorDistance > 0.0);
+  let obstacleHit = intersectObstacles(origin, direction, OBSTACLE_RAY_MIN_T, obstacleMaxT);
+  let span = intersectBox(origin, direction, view.boxExtent);
+
+  var surfaceColor = vec3f(0.0);
+  var marchEnd = span.y;
+  if (obstacleHit.index >= 0) {
+    surfaceColor = shadeObstacle(
+      origin + direction * obstacleHit.t,
+      obstacleHit.normal,
+      direction,
+      obstacleHit.index,
+      cellsPerUnit,
+    );
+    marchEnd = min(span.y, obstacleHit.t);
+  } else {
+    surfaceColor = background(origin, direction);
+  }
+
+  let marchStart = max(span.x, 0.0);
+  if (marchEnd <= marchStart) {
+    return vec4f(toneMap(surfaceColor), 1.0);
+  }
+
   let stepLength = view.stepSize / cellsPerUnit;
   let depthPerUnitDensity = view.extinction / size.y * view.stepSize;
   let phase = henyeyGreenstein(dot(direction, view.lightDirection), PHASE_ASYMMETRY);
@@ -106,17 +169,19 @@ fn fragmentMain(input: Varyings) -> @location(0) vec4f {
   let ambient = SKY_COLOR / (4.0 * PI);
   let jitter = interleavedGradientNoise(input.position.xy + view.noiseOffset * 5.588238);
 
-  var distanceAlong = max(span.x, 0.0) + jitter * stepLength;
+  var distanceAlong = marchStart + jitter * min(stepLength, marchEnd - marchStart);
   var transmittance = 1.0;
   var radiance = vec3f(0.0);
   for (var stepIndex = 0u; stepIndex < MAX_STEPS; stepIndex++) {
-    if (distanceAlong >= span.y || transmittance < MIN_TRANSMITTANCE) {
+    if (distanceAlong >= marchEnd || transmittance < MIN_TRANSMITTANCE) {
       break;
     }
 
+    let step = min(stepLength, marchEnd - distanceAlong);
+    let stepFraction = step / stepLength;
     let coordinate = toTextureCoordinate(origin + direction * distanceAlong);
     let smoke = textureSampleLevel(scalars, linearSampler, coordinate, 0.0);
-    let emission = incandescence(smoke.y) * view.glow * view.stepSize / cellsPerUnit;
+    let emission = incandescence(smoke.y) * view.glow * step;
     radiance += transmittance * emission;
     if (smoke.x < EMPTY_DENSITY) {
       distanceAlong += stepLength * EMPTY_STEP_SCALE;
@@ -125,11 +190,11 @@ fn fragmentMain(input: Varyings) -> @location(0) vec4f {
 
     let shadow = textureSampleLevel(light, linearSampler, coordinate, 0.0);
     let inScattered = (keyLight * shadow.x + ambient * shadow.y) * ALBEDO;
-    let stepTransmittance = exp(-smoke.x * depthPerUnitDensity);
+    let stepTransmittance = exp(-smoke.x * depthPerUnitDensity * stepFraction);
     radiance += transmittance * inScattered * (1.0 - stepTransmittance);
     transmittance *= stepTransmittance;
-    distanceAlong += stepLength;
+    distanceAlong += step;
   }
 
-  return vec4f(toneMap(radiance + transmittance * backdrop), 1.0);
+  return vec4f(toneMap(radiance + transmittance * surfaceColor), 1.0);
 }
