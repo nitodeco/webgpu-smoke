@@ -6,6 +6,23 @@
 @group(0) @binding(5) var output: texture_storage_3d<rgba16float, write>;
 @group(0) @binding(6) var solid: texture_3d<f32>;
 
+const FRINGE_RADIAL_START = 0.72;
+const FRINGE_RADIAL_END = 1.0;
+const FRINGE_TOP_START = 0.8;
+const FRINGE_DOME_DROP = 0.08;
+const FRINGE_DENSITY_DECAY_RATE = 4.5;
+const FRINGE_TEMPERATURE_DECAY_RATE = 3.0;
+
+// Smooth radial-and-dome open-atmosphere dilution in the outer halo so smoke dispersing beyond the
+// core mixes into ambient air instead of accumulating along the rectangular grid faces.
+fn openBoundaryFringe(uv: vec3f) -> f32 {
+  let radial = length((uv.xz - 0.5) * 2.0);
+  let radialDepth = smoothstep(FRINGE_RADIAL_START, FRINGE_RADIAL_END, radial);
+  let domeTopStart = FRINGE_TOP_START - FRINGE_DOME_DROP * min(radial * radial, 1.0);
+  let topDepth = smoothstep(domeTopStart, 1.0, uv.y);
+  return max(radialDepth, topDepth);
+}
+
 @compute @workgroup_size(WORKGROUP_SIZE, WORKGROUP_SIZE, WORKGROUP_SIZE)
 fn main(@builtin(global_invocation_id) id: vec3u) {
   let size = textureDimensions(output);
@@ -43,9 +60,14 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
 
   let falloff = emitterFalloff(params, position);
   let jitter = 0.6 + 0.8 * hash(vec4u(id, params.frame));
-  let density = max(limited.x * exp(-params.densityDecay * params.dt), params.emitterDensity * falloff);
+  let fringe = openBoundaryFringe((position + 0.5) / sizeFloat);
+  let fringeFactor = fringe * fringe;
+  let effectiveDensityDecay = params.densityDecay + FRINGE_DENSITY_DECAY_RATE * fringeFactor;
+  let effectiveTemperatureDecay =
+    params.temperatureDecay + FRINGE_TEMPERATURE_DECAY_RATE * fringeFactor;
+  let density = max(limited.x * exp(-effectiveDensityDecay * params.dt), params.emitterDensity * falloff);
   let temperature = max(
-    limited.y * exp(-params.temperatureDecay * params.dt),
+    limited.y * exp(-effectiveTemperatureDecay * params.dt),
     params.emitterTemperature * falloff * jitter,
   );
   textureStore(
