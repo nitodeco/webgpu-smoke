@@ -4,6 +4,7 @@
 @group(0) @binding(3) var centered: texture_3d<f32>;
 @group(0) @binding(4) var linearSampler: sampler;
 @group(0) @binding(5) var output: texture_storage_3d<rgba16float, write>;
+@group(0) @binding(6) var solid: texture_3d<f32>;
 
 @compute @workgroup_size(WORKGROUP_SIZE, WORKGROUP_SIZE, WORKGROUP_SIZE)
 fn main(@builtin(global_invocation_id) id: vec3u) {
@@ -13,15 +14,25 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
   }
 
   let cell = vec3i(id);
+  let sizeInt = vec3i(size);
+  if (isSolidCell(solid, cell, sizeInt)) {
+    textureStore(output, cell, vec4f(0.0));
+    return;
+  }
+
   let position = vec3f(id);
   let sizeFloat = vec3f(size);
-  let source = trace(centered, linearSampler, position, params.dt);
+  let forwardTrace = traceSolid(centered, solid, linearSampler, position, params.dt, sizeInt);
+  let source = forwardTrace.position;
   let predicted = textureLoad(forward, cell, 0);
   var limited = vec4f(0.0);
   if (isInOpenDomain(source, sizeFloat)) {
-    let reverseSource = trace(centered, linearSampler, position, -params.dt);
-    if (isInOpenDomain(reverseSource, sizeFloat)) {
-      let reversed = sampleScalars(forward, linearSampler, reverseSource);
+    let reverseTrace = traceSolid(centered, solid, linearSampler, position, -params.dt, sizeInt);
+    let isCorrectable = isInOpenDomain(reverseTrace.position, sizeFloat)
+      && !forwardTrace.hitSolid
+      && !reverseTrace.hitSolid;
+    if (isCorrectable) {
+      let reversed = sampleScalars(forward, linearSampler, reverseTrace.position);
       let corrected = predicted + 0.5 * (textureLoad(scalars, cell, 0) - reversed);
       let range = cornerRange(scalars, source);
       limited = clamp(corrected, range[0], range[1]);

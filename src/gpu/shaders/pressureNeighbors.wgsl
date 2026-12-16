@@ -6,8 +6,10 @@ fn gatherNeighbors(cell: vec3i, size: vec3i) -> vec2f {
     for (var side = -1; side <= 1; side += 2) {
       let neighbor = cell + axis(index) * side;
       if (isInside(neighbor, size)) {
-        sum += textureLoad(pressure, neighbor).x;
-        diagonal += 1.0;
+        if (!isSolidCell(solid, neighbor, size)) {
+          sum += textureLoad(pressure, neighbor).x;
+          diagonal += 1.0;
+        }
       } else if (index != 1u || side != -1) {
         diagonal += 2.0;
       }
