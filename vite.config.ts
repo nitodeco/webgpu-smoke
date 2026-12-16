@@ -24,6 +24,7 @@ export default defineConfig({
       perf: "error",
     },
     rules: {
+      "import/max-dependencies": ["error", { max: 12 }],
       "eslint/prefer-const": "error",
       "eslint/no-var": "error",
       "eslint/eqeqeq": "error",

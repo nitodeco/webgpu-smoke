@@ -95,6 +95,31 @@ canvas:active {
   content: "+";
 }
 
+.scene-select {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.scene-select select {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 6px;
+  border: 1px solid #ffffff33;
+  border-radius: 4px;
+  font: inherit;
+  color: #c8c8c8;
+  background: #141414;
+  cursor: pointer;
+}
+
+.scene-select select:hover {
+  border-color: #ffffff66;
+  color: #ffffff;
+}
+
 .segmented,
 .row {
   display: flex;

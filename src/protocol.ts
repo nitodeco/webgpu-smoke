@@ -1,4 +1,6 @@
+import type { Vector } from "./gpu/camera";
 import type { Obstacle, ObstacleKind } from "./obstacles";
+import type { SceneId } from "./scenes";
 import type { Settings } from "./settings";
 
 export type Stats = {
@@ -27,7 +29,14 @@ export type MainMessage =
   | { type: "addObstacle"; kind: ObstacleKind }
   | { type: "removeObstacle"; id: number }
   | { type: "selectObstacle"; maybeId: number | undefined }
-  | { type: "updateObstacle"; id: number; size?: number; yawInRadians?: number }
+  | {
+      type: "updateObstacle";
+      id: number;
+      size?: number;
+      halfExtents?: Vector;
+      yawInRadians?: number;
+    }
+  | { type: "selectScene"; sceneId: SceneId }
   | { type: "reset" };
 
 export type WorkerMessage =

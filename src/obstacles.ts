@@ -3,19 +3,37 @@ import type { CameraBasis, Vector } from "./gpu/camera";
 export const MAX_OBSTACLES = 16;
 export const MIN_OBSTACLE_SIZE = 0.04;
 export const MAX_OBSTACLE_SIZE = 0.25;
+export const MIN_BOX_HALF_EXTENT = 0.025;
+export const MAX_BOX_HORIZONTAL_HALF_EXTENT = 0.75;
+export const MAX_BOX_VERTICAL_HALF_EXTENT = 0.5;
 export const OBSTACLE_SIZE_STEP = 0.005;
 export const DEFAULT_OBSTACLE_SIZE = 0.11;
+export const DEFAULT_BOX_HALF_EXTENTS: Vector = [
+  DEFAULT_OBSTACLE_SIZE,
+  DEFAULT_OBSTACLE_SIZE,
+  DEFAULT_OBSTACLE_SIZE,
+];
 export const OBSTACLE_BUFFER_BYTE_SIZE = 32 + MAX_OBSTACLES * 48;
 
 export type ObstacleKind = "sphere" | "box";
 
-export type Obstacle = {
+export type SphereObstacle = {
   id: number;
-  kind: ObstacleKind;
+  kind: "sphere";
   center: Vector;
   size: number;
   yawInRadians: number;
 };
+
+export type BoxObstacle = {
+  id: number;
+  kind: "box";
+  center: Vector;
+  halfExtents: Vector;
+  yawInRadians: number;
+};
+
+export type Obstacle = SphereObstacle | BoxObstacle;
 
 export type ObstacleWithVelocity = Obstacle & {
   velocity: Vector;
@@ -75,15 +93,19 @@ const clampCoordinate = (value: number, extent: number, halfExtent: number) => {
   return Math.min(limit, Math.max(-limit, value));
 };
 
-const getBoundingHalfExtents = (kind: ObstacleKind, size: number, yawInRadians: number): Vector => {
-  if (kind === "sphere") {
-    return [size, size, size];
+const getBoundingHalfExtents = (
+  obstacle: Pick<Obstacle, "kind" | "yawInRadians"> &
+    ({ kind: "sphere"; size: number } | { kind: "box"; halfExtents: Vector }),
+): Vector => {
+  if (obstacle.kind === "sphere") {
+    return [obstacle.size, obstacle.size, obstacle.size];
   }
 
-  const rotatedExtent =
-    size * (Math.abs(Math.cos(yawInRadians)) + Math.abs(Math.sin(yawInRadians)));
+  const [hx, hy, hz] = obstacle.halfExtents;
+  const absCosine = Math.abs(Math.cos(obstacle.yawInRadians));
+  const absSine = Math.abs(Math.sin(obstacle.yawInRadians));
 
-  return [rotatedExtent, size, rotatedExtent];
+  return [absCosine * hx + absSine * hz, hy, absSine * hx + absCosine * hz];
 };
 
 const intersectSphere = (ray: Ray, center: Vector, radius: number): number | undefined => {
@@ -103,23 +125,24 @@ const intersectSphere = (ray: Ray, center: Vector, radius: number): number | und
 const intersectBox = (
   ray: Ray,
   center: Vector,
-  halfExtent: number,
+  halfExtents: Vector,
   yawInRadians: number,
 ): number | undefined => {
   const localOrigin = rotateY(subtract(ray.origin, center), -yawInRadians);
   const localDirection = rotateY(ray.direction, -yawInRadians);
   const [ox, oy, oz] = localOrigin;
   const [dx, dy, dz] = localDirection;
+  const [hx, hy, hz] = halfExtents;
   const safeDx = Math.abs(dx) < MIN_RAY_COMPONENT ? MIN_RAY_COMPONENT : dx;
   const safeDy = Math.abs(dy) < MIN_RAY_COMPONENT ? MIN_RAY_COMPONENT : dy;
   const safeDz = Math.abs(dz) < MIN_RAY_COMPONENT ? MIN_RAY_COMPONENT : dz;
 
-  const tx0 = (-halfExtent - ox) / safeDx;
-  const tx1 = (halfExtent - ox) / safeDx;
-  const ty0 = (-halfExtent - oy) / safeDy;
-  const ty1 = (halfExtent - oy) / safeDy;
-  const tz0 = (-halfExtent - oz) / safeDz;
-  const tz1 = (halfExtent - oz) / safeDz;
+  const tx0 = (-hx - ox) / safeDx;
+  const tx1 = (hx - ox) / safeDx;
+  const ty0 = (-hy - oy) / safeDy;
+  const ty1 = (hy - oy) / safeDy;
+  const tz0 = (-hz - oz) / safeDz;
+  const tz1 = (hz - oz) / safeDz;
 
   const entry = Math.max(Math.min(tx0, tx1), Math.min(ty0, ty1), Math.min(tz0, tz1));
   const exit = Math.min(Math.max(tx0, tx1), Math.max(ty0, ty1), Math.max(tz0, tz1));
@@ -147,33 +170,45 @@ export const createDefaultObstacles = (boxExtent: Vector): Obstacle[] => [
 export const clampObstacleSize = (size: number) =>
   Math.min(MAX_OBSTACLE_SIZE, Math.max(MIN_OBSTACLE_SIZE, size));
 
+export const clampBoxHalfExtents = ([hx, hy, hz]: Vector, [ex, ey, ez]: Vector): Vector => [
+  Math.min(Math.min(MAX_BOX_HORIZONTAL_HALF_EXTENT, ex), Math.max(MIN_BOX_HALF_EXTENT, hx)),
+  Math.min(Math.min(MAX_BOX_VERTICAL_HALF_EXTENT, ey), Math.max(MIN_BOX_HALF_EXTENT, hy)),
+  Math.min(Math.min(MAX_BOX_HORIZONTAL_HALF_EXTENT, ez), Math.max(MIN_BOX_HALF_EXTENT, hz)),
+];
+
 export const clampCenterToDomain = (
   center: Vector,
-  kind: ObstacleKind,
-  size: number,
-  yawInRadians: number,
+  obstacle: Obstacle,
   boxExtent: Vector,
 ): Vector => {
   const [cx, cy, cz] = center;
   const [ex, ey, ez] = boxExtent;
-  const [hx, hy, hz] = getBoundingHalfExtents(kind, size, yawInRadians);
+  const [hx, hy, hz] = getBoundingHalfExtents(obstacle);
 
   return [clampCoordinate(cx, ex, hx), clampCoordinate(cy, ey, hy), clampCoordinate(cz, ez, hz)];
 };
 
 export const clampObstacleToDomain = (obstacle: Obstacle, boxExtent: Vector): Obstacle => {
-  const size = clampObstacleSize(obstacle.size);
+  if (obstacle.kind === "sphere") {
+    const clamped: SphereObstacle = {
+      ...obstacle,
+      size: clampObstacleSize(obstacle.size),
+    };
+
+    return {
+      ...clamped,
+      center: clampCenterToDomain(clamped.center, clamped, boxExtent),
+    };
+  }
+
+  const clamped: BoxObstacle = {
+    ...obstacle,
+    halfExtents: clampBoxHalfExtents(obstacle.halfExtents, boxExtent),
+  };
 
   return {
-    ...obstacle,
-    size,
-    center: clampCenterToDomain(
-      obstacle.center,
-      obstacle.kind,
-      size,
-      obstacle.yawInRadians,
-      boxExtent,
-    ),
+    ...clamped,
+    center: clampCenterToDomain(clamped.center, clamped, boxExtent),
   };
 };
 
@@ -197,7 +232,7 @@ export const pickObstacle = (ray: Ray, obstacles: readonly Obstacle[]): Obstacle
       const maybeDistance =
         obstacle.kind === "sphere"
           ? intersectSphere(ray, obstacle.center, obstacle.size)
-          : intersectBox(ray, obstacle.center, obstacle.size, obstacle.yawInRadians);
+          : intersectBox(ray, obstacle.center, obstacle.halfExtents, obstacle.yawInRadians);
 
       return maybeDistance === undefined
         ? []
@@ -253,9 +288,13 @@ export const packObstacles = (
 
   for (const [index, obstacle] of visible.entries()) {
     const base = FLOATS_PER_HEADER + index * FLOATS_PER_OBSTACLE;
+    const halfExtents: Vector =
+      obstacle.kind === "sphere"
+        ? [obstacle.size, obstacle.size, obstacle.size]
+        : obstacle.halfExtents;
     floats.set(obstacle.center, base);
     uints.set([KIND_CODE_BY_KIND[obstacle.kind]], base + 3);
-    floats.set([obstacle.size, obstacle.size, obstacle.size, obstacle.yawInRadians], base + 4);
+    floats.set([...halfExtents, obstacle.yawInRadians], base + 4);
     floats.set([...obstacle.velocity, 0], base + 8);
   }
 

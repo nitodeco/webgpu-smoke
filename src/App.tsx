@@ -1,15 +1,29 @@
 import { createEffect, createMemo, createSignal, createStore, For, Show } from "solid-js";
 
+import type { Vector } from "./gpu/camera";
 import type { MainMessage, Stats, WorkerMessage } from "./protocol";
 import { ADVANCED_GROUPS, ESSENTIAL_SLIDERS } from "./controls";
 import {
+  DEFAULT_OBSTACLE_SIZE,
+  MAX_BOX_HORIZONTAL_HALF_EXTENT,
+  MAX_BOX_VERTICAL_HALF_EXTENT,
   MAX_OBSTACLES,
   MAX_OBSTACLE_SIZE,
+  MIN_BOX_HALF_EXTENT,
   MIN_OBSTACLE_SIZE,
   OBSTACLE_SIZE_STEP,
+  type BoxObstacle,
   type Obstacle,
   type ObstacleKind,
 } from "./obstacles";
+import {
+  DEFAULT_SCENE_ID,
+  getSceneById,
+  getSceneSettings,
+  isSceneId,
+  SCENES,
+  type SceneId,
+} from "./scenes";
 import {
   AUTO_RESOLUTION,
   DEFAULT_SETTINGS,
@@ -28,7 +42,7 @@ const YAW_STEP_IN_DEGREES = 1;
 
 const LABEL_BY_OBSTACLE_KIND: Record<ObstacleKind, string> = {
   sphere: "Sphere",
-  box: "Cube",
+  box: "Box",
 };
 
 const getNormalizedPointer = (event: PointerEvent & { currentTarget: HTMLCanvasElement }) => {
@@ -80,6 +94,60 @@ const RangeControl = (props: RangeProps) => (
       }}
     />
   </label>
+);
+
+type BoxControlsProps = {
+  obstacle: BoxObstacle;
+  onChangeHalfExtents: (halfExtents: Vector) => void;
+  onChangeYaw: (yawInRadians: number) => void;
+};
+
+const BoxControls = (props: BoxControlsProps) => (
+  <>
+    <RangeControl
+      label="Width"
+      min={MIN_BOX_HALF_EXTENT}
+      max={MAX_BOX_HORIZONTAL_HALF_EXTENT}
+      step={OBSTACLE_SIZE_STEP}
+      value={props.obstacle.halfExtents.at(0) ?? DEFAULT_OBSTACLE_SIZE}
+      onChange={(value) => {
+        const [, hy, hz] = props.obstacle.halfExtents;
+        props.onChangeHalfExtents([value, hy, hz]);
+      }}
+    />
+    <RangeControl
+      label="Height"
+      min={MIN_BOX_HALF_EXTENT}
+      max={MAX_BOX_VERTICAL_HALF_EXTENT}
+      step={OBSTACLE_SIZE_STEP}
+      value={props.obstacle.halfExtents.at(1) ?? DEFAULT_OBSTACLE_SIZE}
+      onChange={(value) => {
+        const [hx, , hz] = props.obstacle.halfExtents;
+        props.onChangeHalfExtents([hx, value, hz]);
+      }}
+    />
+    <RangeControl
+      label="Depth"
+      min={MIN_BOX_HALF_EXTENT}
+      max={MAX_BOX_HORIZONTAL_HALF_EXTENT}
+      step={OBSTACLE_SIZE_STEP}
+      value={props.obstacle.halfExtents.at(2) ?? DEFAULT_OBSTACLE_SIZE}
+      onChange={(value) => {
+        const [hx, hy] = props.obstacle.halfExtents;
+        props.onChangeHalfExtents([hx, hy, value]);
+      }}
+    />
+    <RangeControl
+      label="Rotation"
+      min={MIN_YAW_IN_DEGREES}
+      max={MAX_YAW_IN_DEGREES}
+      step={YAW_STEP_IN_DEGREES}
+      value={Math.round(props.obstacle.yawInRadians * DEGREES_PER_RADIAN)}
+      onChange={(value) => {
+        props.onChangeYaw(value * RADIANS_PER_DEGREE);
+      }}
+    />
+  </>
 );
 
 type SliderProps = {
@@ -141,10 +209,21 @@ export const App = () => {
   const [maybeError, setError] = createSignal<string>();
   const [obstacles, setObstacles] = createSignal<Obstacle[]>([]);
   const [maybeSelectedObstacleId, setSelectedObstacleId] = createSignal<number>();
+  const [sceneId, setSceneId] = createSignal<SceneId>(DEFAULT_SCENE_ID);
 
   const maybeSelectedObstacle = createMemo(() =>
     obstacles().find((obstacle) => obstacle.id === maybeSelectedObstacleId()),
   );
+  const maybeSelectedSphere = createMemo(() => {
+    const maybeObstacle = maybeSelectedObstacle();
+
+    return maybeObstacle?.kind === "sphere" ? maybeObstacle : undefined;
+  });
+  const maybeSelectedBox = createMemo(() => {
+    const maybeObstacle = maybeSelectedObstacle();
+
+    return maybeObstacle?.kind === "box" ? maybeObstacle : undefined;
+  });
 
   worker.addEventListener("message", (event: MessageEvent<WorkerMessage>) => {
     const message = event.data;
@@ -222,6 +301,28 @@ export const App = () => {
           </span>
           <span class="toggle" aria-hidden="true" />
         </summary>
+        <label class="scene-select">
+          <span>Scene</span>
+          <select
+            value={sceneId()}
+            onChange={(event) => {
+              const nextValue = event.currentTarget.value;
+
+              if (!isSceneId(nextValue)) {
+                return;
+              }
+
+              setSceneId(nextValue);
+              const nextSettings = getSceneSettings(getSceneById(nextValue), { ...settings });
+              setSettings((draft) => {
+                Object.assign(draft, nextSettings);
+              });
+              send({ type: "selectScene", sceneId: nextValue });
+            }}
+          >
+            <For each={SCENES}>{(scene) => <option value={scene.id}>{scene.name}</option>}</For>
+          </select>
+        </label>
         <div class="segmented" role="group" aria-label="Grid resolution">
           <For each={RESOLUTIONS}>
             {(resolution) => (
@@ -286,7 +387,7 @@ export const App = () => {
                 send({ type: "addObstacle", kind: "box" });
               }}
             >
-              Add cube
+              Add box
             </button>
           </div>
           <div class="object-list">
@@ -316,36 +417,31 @@ export const App = () => {
               )}
             </For>
           </div>
-          <Show when={maybeSelectedObstacle()}>
-            {(selected) => (
-              <>
-                <RangeControl
-                  label="Size"
-                  min={MIN_OBSTACLE_SIZE}
-                  max={MAX_OBSTACLE_SIZE}
-                  step={OBSTACLE_SIZE_STEP}
-                  value={selected().size}
-                  onChange={(value) => {
-                    send({ type: "updateObstacle", id: selected().id, size: value });
-                  }}
-                />
-                <Show when={selected().kind === "box"}>
-                  <RangeControl
-                    label="Rotation"
-                    min={MIN_YAW_IN_DEGREES}
-                    max={MAX_YAW_IN_DEGREES}
-                    step={YAW_STEP_IN_DEGREES}
-                    value={Math.round(selected().yawInRadians * DEGREES_PER_RADIAN)}
-                    onChange={(value) => {
-                      send({
-                        type: "updateObstacle",
-                        id: selected().id,
-                        yawInRadians: value * RADIANS_PER_DEGREE,
-                      });
-                    }}
-                  />
-                </Show>
-              </>
+          <Show when={maybeSelectedSphere()}>
+            {(sphere) => (
+              <RangeControl
+                label="Size"
+                min={MIN_OBSTACLE_SIZE}
+                max={MAX_OBSTACLE_SIZE}
+                step={OBSTACLE_SIZE_STEP}
+                value={sphere().size}
+                onChange={(value) => {
+                  send({ type: "updateObstacle", id: sphere().id, size: value });
+                }}
+              />
+            )}
+          </Show>
+          <Show when={maybeSelectedBox()}>
+            {(box) => (
+              <BoxControls
+                obstacle={box()}
+                onChangeHalfExtents={(halfExtents) => {
+                  send({ type: "updateObstacle", id: box().id, halfExtents });
+                }}
+                onChangeYaw={(yawInRadians) => {
+                  send({ type: "updateObstacle", id: box().id, yawInRadians });
+                }}
+              />
             )}
           </Show>
           <p class="hint">Drag object to move · Shift-drag vertically</p>

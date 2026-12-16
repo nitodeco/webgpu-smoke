@@ -22,7 +22,7 @@ import { createGpuTimer, type GpuTimer } from "./gpu/timer";
 import {
   clampCenterToDomain,
   clampObstacleToDomain,
-  createDefaultObstacles,
+  DEFAULT_BOX_HALF_EXTENTS,
   DEFAULT_OBSTACLE_SIZE,
   getCameraRay,
   intersectPlane,
@@ -33,6 +33,13 @@ import {
   type Ray,
 } from "./obstacles";
 import type { MainMessage, WorkerMessage } from "./protocol";
+import {
+  createSceneObstacles,
+  DEFAULT_SCENE_ID,
+  getSceneById,
+  getSceneEmitterParams,
+  type SceneId,
+} from "./scenes";
 import { AUTO_RESOLUTION, type Resolution, type Settings } from "./settings";
 
 type Engine = {
@@ -83,6 +90,7 @@ type WorkerState = {
   statsFrameCount: number;
   maybeGpuTimeInMs: number | undefined;
   framesInFlight: number;
+  activeSceneId: SceneId;
   obstacles: Obstacle[];
   nextObstacleId: number;
   maybeSelectedObstacleId: number | undefined;
@@ -116,9 +124,6 @@ const MAX_ELEVATION_IN_RADIANS = 1.5;
 const CAMERA_TARGET: Vector = [0, 0, 0];
 const FLOOR_HEIGHT = -1 / 2;
 const CAMERA_FLOOR_CLEARANCE = 0.05;
-const EMITTER_FLOOR_GAP_IN_CELLS = 2;
-const EMITTER_WOBBLE = 0.2;
-const EMITTER_WOBBLE_FREQUENCIES = [0.9, 0.63] as const;
 const NOISE_PERIOD_IN_FRAMES = 64;
 const DEGREES_TO_RADIANS = Math.PI / 180;
 const MAX_OBSTACLE_SPEED_IN_UNITS_PER_SECOND = 3;
@@ -144,6 +149,7 @@ const state: WorkerState = {
   statsFrameCount: 0,
   maybeGpuTimeInMs: undefined,
   framesInFlight: 0,
+  activeSceneId: DEFAULT_SCENE_ID,
   obstacles: [],
   nextObstacleId: 1,
   maybeSelectedObstacleId: undefined,
@@ -391,11 +397,16 @@ const writeUniforms = (
   frameDtInSeconds: number,
   isStepping: boolean,
 ) => {
-  const [width, height, depth] = engine.simulation.size;
+  const [, height] = engine.simulation.size;
   const boxExtent = getBoxExtent(engine.simulation.size);
   const emitterRadius = settings.emitterRadius * height;
-  const [wobbleX, wobbleZ] = EMITTER_WOBBLE_FREQUENCIES;
-  const emitterSpeed = settings.emitterSpeed * height;
+  const activeScene = getSceneById(state.activeSceneId);
+  const { emitterPosition, emitterVelocity } = getSceneEmitterParams(
+    activeScene,
+    engine.simulation.size,
+    settings,
+    state.timeInSeconds,
+  );
 
   engine.simulation.writeParams({
     frame: state.frame,
@@ -406,13 +417,9 @@ const writeUniforms = (
     densityWeight: settings.densityWeight,
     densityDecay: settings.densityDecay,
     temperatureDecay: settings.cooling,
-    emitterPosition: [width / 2, emitterRadius + EMITTER_FLOOR_GAP_IN_CELLS, depth / 2],
+    emitterPosition,
     emitterRadius,
-    emitterVelocity: [
-      Math.sin(state.timeInSeconds * wobbleX) * EMITTER_WOBBLE * emitterSpeed,
-      emitterSpeed,
-      Math.cos(state.timeInSeconds * wobbleZ) * EMITTER_WOBBLE * emitterSpeed,
-    ],
+    emitterVelocity,
     emitterDensity: 1,
     emitterTemperature: settings.emitterTemperature,
   });
@@ -653,7 +660,7 @@ const initialize = async ({ canvas, settings, width, height }: MessageByType["in
   );
   void loadAndApplyFloorTextures(device);
   const initialBoxExtent = getBoxExtent(state.maybeEngine.simulation.size);
-  state.obstacles = createDefaultObstacles(initialBoxExtent);
+  state.obstacles = createSceneObstacles(getSceneById(state.activeSceneId), initialBoxExtent);
   state.nextObstacleId = state.obstacles.length + 1;
   state.maybeSelectedObstacleId = state.obstacles.at(0)?.id;
   postObstacles();
@@ -667,6 +674,21 @@ const clampElevation = (elevation: number, distance: number) => {
   );
 
   return Math.min(MAX_ELEVATION_IN_RADIANS, Math.max(minElevationInRadians, elevation));
+};
+
+const queueFreshSimulation = () => {
+  if (!state.maybeSettings) {
+    return;
+  }
+
+  state.autoResolution.reset();
+  state.maybePendingResize = {
+    resolution:
+      state.maybeSettings.resolution === AUTO_RESOLUTION
+        ? state.currentResolution
+        : state.maybeSettings.resolution,
+    isPreservingState: false,
+  };
 };
 
 const HANDLERS: Handlers = {
@@ -768,9 +790,7 @@ const HANDLERS: Handlers = {
       : [hitX + ox, cy, hitZ + oz];
     const clampedCenter = clampCenterToDomain(
       targetCenter,
-      maybeObstacle.kind,
-      maybeObstacle.size,
-      maybeObstacle.yawInRadians,
+      maybeObstacle,
       getBoxExtent(maybeEngine.simulation.size),
     );
     state.obstacles = state.obstacles.map((obstacle) =>
@@ -799,20 +819,16 @@ const HANDLERS: Handlers = {
     const offsetRadius = state.obstacles.length === 0 ? 0 : NEW_OBSTACLE_OFFSET_RADIUS;
     const id = state.nextObstacleId;
     state.nextObstacleId += 1;
-    const obstacle = clampObstacleToDomain(
-      {
-        id,
-        kind,
-        center: [
-          Math.cos(angle) * offsetRadius,
-          NEW_OBSTACLE_HEIGHT,
-          Math.sin(angle) * offsetRadius,
-        ],
-        size: DEFAULT_OBSTACLE_SIZE,
-        yawInRadians: 0,
-      },
-      boxExtent,
-    );
+    const center: Vector = [
+      Math.cos(angle) * offsetRadius,
+      NEW_OBSTACLE_HEIGHT,
+      Math.sin(angle) * offsetRadius,
+    ];
+    const newObstacle: Obstacle =
+      kind === "sphere"
+        ? { id, kind: "sphere", center, size: DEFAULT_OBSTACLE_SIZE, yawInRadians: 0 }
+        : { id, kind: "box", center, halfExtents: DEFAULT_BOX_HALF_EXTENTS, yawInRadians: 0 };
+    const obstacle = clampObstacleToDomain(newObstacle, boxExtent);
     state.obstacles = [...state.obstacles, obstacle];
     state.maybeSelectedObstacleId = id;
     postObstacles();
@@ -835,7 +851,7 @@ const HANDLERS: Handlers = {
     state.maybeSelectedObstacleId = maybeId;
     postObstacles();
   },
-  updateObstacle: ({ id, size, yawInRadians }) => {
+  updateObstacle: ({ id, size, halfExtents, yawInRadians }) => {
     const { maybeEngine } = state;
 
     if (!maybeEngine) {
@@ -843,34 +859,47 @@ const HANDLERS: Handlers = {
     }
 
     const boxExtent = getBoxExtent(maybeEngine.simulation.size);
-    state.obstacles = state.obstacles.map((obstacle) =>
-      obstacle.id === id
-        ? clampObstacleToDomain(
-            {
+    state.obstacles = state.obstacles.map((obstacle) => {
+      if (obstacle.id !== id) {
+        return obstacle;
+      }
+
+      const updated: Obstacle =
+        obstacle.kind === "sphere"
+          ? {
               ...obstacle,
               size: size ?? obstacle.size,
               yawInRadians: yawInRadians ?? obstacle.yawInRadians,
-            },
-            boxExtent,
-          )
-        : obstacle,
-    );
+            }
+          : {
+              ...obstacle,
+              halfExtents: halfExtents ?? obstacle.halfExtents,
+              yawInRadians: yawInRadians ?? obstacle.yawInRadians,
+            };
+
+      return clampObstacleToDomain(updated, boxExtent);
+    });
     postObstacles();
   },
-  reset: () => {
-    if (!state.maybeSettings) {
+  selectScene: ({ sceneId }) => {
+    state.activeSceneId = sceneId;
+    state.maybeDrag = undefined;
+    state.previousCenterByObstacleId.clear();
+
+    if (!state.maybeEngine || !state.maybeSettings) {
       return;
     }
 
-    const targetResolution =
-      state.maybeSettings.resolution === AUTO_RESOLUTION
-        ? state.currentResolution
-        : state.maybeSettings.resolution;
-    state.autoResolution.reset();
-    state.maybePendingResize = {
-      resolution: targetResolution,
-      isPreservingState: false,
-    };
+    const boxExtent = getBoxExtent(state.maybeEngine.simulation.size);
+    state.obstacles = createSceneObstacles(getSceneById(sceneId), boxExtent);
+    state.nextObstacleId = state.obstacles.length + 1;
+    state.maybeSelectedObstacleId =
+      state.obstacles.length === 1 ? state.obstacles.at(0)?.id : undefined;
+    postObstacles();
+    queueFreshSimulation();
+  },
+  reset: () => {
+    queueFreshSimulation();
   },
 };
 
