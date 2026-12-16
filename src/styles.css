@@ -49,10 +49,41 @@ canvas:active {
 
 .panel > summary {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
   cursor: pointer;
   list-style: none;
+}
+
+.heading {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.toggle {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border: 1px solid #ffffff1f;
+  border-radius: 6px;
+  background: #ffffff0d;
+  color: #8b9099;
+}
+
+.toggle::before {
+  content: "\2212";
+}
+
+.panel:not([open]) .toggle::before {
+  content: "+";
+}
+
+.panel:not([open]) {
+  width: auto;
 }
 
 .panel > summary::-webkit-details-marker {
@@ -160,4 +191,12 @@ button[aria-pressed="true"] {
   padding: 24px;
   text-align: center;
   color: #f3a0a0;
+}
+
+.panel:not([open]) .heading {
+  display: none;
+}
+
+.panel:not([open]) {
+  padding: 6px;
 }

@@ -126,8 +126,11 @@ export const App = () => {
       />
       <details class="panel" open>
         <summary>
-          <span class="title">WebGPU Smoke</span>
-          <span class="stats">{formatStats(maybeStats())}</span>
+          <span class="heading">
+            <span class="title">WebGPU Smoke</span>
+            <span class="stats">{formatStats(maybeStats())}</span>
+          </span>
+          <span class="toggle" aria-hidden="true" />
         </summary>
         <div class="segmented" role="group" aria-label="Grid resolution">
           <For each={RESOLUTIONS}>
