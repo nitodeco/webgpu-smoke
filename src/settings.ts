@@ -1,4 +1,4 @@
-export const RESOLUTIONS = [64, 96, 128, 192, 256] as const;
+export const RESOLUTIONS = [48, 64, 96, 128, 192] as const;
 
 export type Resolution = (typeof RESOLUTIONS)[number];
 
@@ -37,7 +37,7 @@ export type SliderDefinition = {
 };
 
 export const DEFAULT_SETTINGS: Settings = {
-  resolution: 96,
+  resolution: 64,
   isPaused: false,
   pressureCycles: 2,
   timeScale: 1,
@@ -46,7 +46,7 @@ export const DEFAULT_SETTINGS: Settings = {
   densityWeight: 0.25,
   densityDecay: 0.04,
   cooling: 0.8,
-  emitterRadius: 0.09,
+  emitterRadius: 0.07,
   emitterSpeed: 0.35,
   emitterTemperature: 1,
   extinction: 60,

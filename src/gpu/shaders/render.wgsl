@@ -10,6 +10,7 @@ const SKY_COLOR = vec3f(0.32, 0.4, 0.55);
 const SKY_TOP = vec3f(0.1, 0.12, 0.16);
 const SKY_BOTTOM = vec3f(0.02, 0.022, 0.028);
 const FLOOR_COLOR = vec3f(0.11, 0.105, 0.1);
+const FLOOR_FADE_PER_EXTENT = 0.14;
 const EMPTY_DENSITY = 1.0e-3;
 const EMPTY_STEP_SCALE = 2.0;
 const MIN_TRANSMITTANCE = 0.004;
@@ -71,7 +72,8 @@ fn background(origin: vec3f, direction: vec3f) -> vec3f {
   }
   let diffuse = max(view.lightDirection.y, 0.0) * shadow * view.lightIntensity / PI;
   let lit = FLOOR_COLOR * (LIGHT_COLOR * diffuse + SKY_COLOR * 0.25);
-  let fade = exp(-0.35 * length(hit.xz));
+  let horizontalExtent = max(view.boxExtent.x, view.boxExtent.z);
+  let fade = exp(-FLOOR_FADE_PER_EXTENT * length(hit.xz) / max(horizontalExtent, 1.0e-3));
   return mix(sky, lit, fade);
 }
 

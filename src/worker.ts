@@ -35,16 +35,20 @@ type MessageByType = { [Message in MainMessage as Message["type"]]: Message };
 
 type Handlers = { [Type in keyof MessageByType]: (message: MessageByType[Type]) => void };
 
-const HEIGHT_TO_WIDTH_RATIO = 1.5;
+const WIDTH_TO_HEIGHT_RATIO = 1.5;
 const MAX_STEP_IN_SECONDS = 1 / 30;
+const MAX_SUBSTEP_IN_SECONDS = 1 / 40;
+const MAX_SUBSTEPS = 4;
+const TARGET_CFL_IN_HEIGHTS = 0.08;
+const MIN_THERMAL_LIFT = 0.25;
 const STATS_INTERVAL_IN_MS = 500;
-const MS_PER_SECOND = 1000;
+const MS_PER_SECOND = 1_000;
 const MAX_FRAMES_IN_FLIGHT = 2;
 const FIELD_OF_VIEW_IN_RADIANS = Math.PI / 4;
 const ORBIT_RADIANS_PER_PIXEL = 0.005;
 const ZOOM_PER_WHEEL_UNIT = 0.001;
-const MIN_DISTANCE = 0.8;
-const MAX_DISTANCE = 6;
+const MIN_DISTANCE = 1;
+const MAX_DISTANCE = 9;
 const MAX_ELEVATION_IN_RADIANS = 1.5;
 const CAMERA_TARGET: Vector = [0, 0, 0];
 const EMITTER_FLOOR_GAP_IN_CELLS = 2;
@@ -57,7 +61,7 @@ const state: WorkerState = {
   maybeEngine: undefined,
   maybeCanvas: undefined,
   maybeSettings: undefined,
-  orbit: { azimuth: 0.7, elevation: 0.2, distance: 2.6 },
+  orbit: { azimuth: 0.7, elevation: 0.28, distance: 3.2 },
   displaySize: [1, 1],
   stateIndex: 0,
   frame: 0,
@@ -74,10 +78,27 @@ const post = (message: WorkerMessage) => {
 };
 
 const getGridSize = (resolution: number): GridSize => [
+  resolution * WIDTH_TO_HEIGHT_RATIO,
   resolution,
-  resolution * HEIGHT_TO_WIDTH_RATIO,
-  resolution,
+  resolution * WIDTH_TO_HEIGHT_RATIO,
 ];
+
+const getSubstepCount = (settings: Settings, dtInSeconds: number): number => {
+  const thermalLift = Math.max(
+    settings.emitterTemperature,
+    settings.densityWeight,
+    MIN_THERMAL_LIFT,
+  );
+  const buoyancySpeedInHeightsPerSecond = Math.sqrt(2 * settings.buoyancy * thermalLift);
+  const speedInHeightsPerSecond = Math.max(settings.emitterSpeed, buoyancySpeedInHeightsPerSecond);
+  const byTime = Math.ceil(dtInSeconds / MAX_SUBSTEP_IN_SECONDS);
+  const byCfl = Math.ceil((dtInSeconds * speedInHeightsPerSecond) / TARGET_CFL_IN_HEIGHTS);
+
+  return Math.min(MAX_SUBSTEPS, Math.max(1, byTime, byCfl));
+};
+
+const getNextStateIndex = (stateIndex: 0 | 1, steps: number): 0 | 1 =>
+  (stateIndex + steps) % 2 === 0 ? 0 : 1;
 
 const applyCanvasSize = () => {
   const { maybeCanvas, maybeSettings: settings } = state;
@@ -128,15 +149,15 @@ const rebuildEngine = (resolution: number) => {
   state.timeInSeconds = 0;
 };
 
-const writeUniforms = (engine: Engine, settings: Settings, dt: number) => {
+const writeUniforms = (engine: Engine, settings: Settings, dtInSeconds: number) => {
   const [width, height, depth] = engine.simulation.size;
-  const emitterRadius = settings.emitterRadius * width;
+  const emitterRadius = settings.emitterRadius * height;
   const [wobbleX, wobbleZ] = EMITTER_WOBBLE_FREQUENCIES;
   const emitterSpeed = settings.emitterSpeed * height;
 
   engine.simulation.writeParams({
     frame: state.frame,
-    dt,
+    dt: dtInSeconds,
     time: state.timeInSeconds,
     vorticity: settings.vorticity,
     buoyancy: settings.buoyancy * height,
@@ -219,20 +240,30 @@ const renderFrame = (timestampInMs: number) => {
   const elapsedInSeconds = state.lastTimestampInMs
     ? (timestampInMs - state.lastTimestampInMs) / MS_PER_SECOND
     : 0;
-  const dt = Math.min(elapsedInSeconds, MAX_STEP_IN_SECONDS) * settings.timeScale;
-  const isStepping = !settings.isPaused && dt > 0;
+  const dtInSeconds = Math.min(elapsedInSeconds, MAX_STEP_IN_SECONDS) * settings.timeScale;
+  const isStepping = !settings.isPaused && dtInSeconds > 0;
+  const substepCount = isStepping ? getSubstepCount(settings, dtInSeconds) : 1;
+  const substepDtInSeconds = dtInSeconds / substepCount;
   state.lastTimestampInMs = timestampInMs;
-  writeUniforms(maybeEngine, settings, dt);
+  writeUniforms(maybeEngine, settings, substepDtInSeconds);
 
   const { device, context, maybeTimer, simulation, renderer } = maybeEngine;
   const encoder = device.createCommandEncoder();
   const computePass = encoder.beginComputePass(
     maybeTimer ? { timestampWrites: maybeTimer.computeWrites } : {},
   );
-  const nextStateIndex = isStepping ? (state.stateIndex === 0 ? 1 : 0) : state.stateIndex;
+  const nextStateIndex = isStepping
+    ? getNextStateIndex(state.stateIndex, substepCount)
+    : state.stateIndex;
 
   if (isStepping) {
-    simulation.encodeStep(computePass, state.stateIndex, settings.pressureCycles);
+    for (const stepOffset of Array.from({ length: substepCount }, (_, index) => index)) {
+      simulation.encodeStep(
+        computePass,
+        getNextStateIndex(state.stateIndex, stepOffset),
+        settings.pressureCycles,
+      );
+    }
   }
 
   renderer.encodeLight(computePass, nextStateIndex);
@@ -256,7 +287,7 @@ const renderFrame = (timestampInMs: number) => {
 
   if (isStepping) {
     state.stateIndex = nextStateIndex;
-    state.timeInSeconds += dt;
+    state.timeInSeconds += dtInSeconds;
     state.frame += 1;
   }
 
