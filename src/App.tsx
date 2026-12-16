@@ -369,6 +369,24 @@ export const App = () => {
             />
           )}
         </For>
+        <For each={ADVANCED_GROUPS}>
+          {(group) => (
+            <details class="group">
+              <summary>{group.title}</summary>
+              <For each={group.sliders}>
+                {(slider) => (
+                  <Slider
+                    slider={slider}
+                    value={settings[slider.key]}
+                    onChange={(value) => {
+                      update(slider.key, value);
+                    }}
+                  />
+                )}
+              </For>
+            </details>
+          )}
+        </For>
         <details class="group" open>
           <summary>Objects</summary>
           <div class="row">
@@ -452,24 +470,6 @@ export const App = () => {
             lower camera
           </p>
         </details>
-        <For each={ADVANCED_GROUPS}>
-          {(group) => (
-            <details class="group">
-              <summary>{group.title}</summary>
-              <For each={group.sliders}>
-                {(slider) => (
-                  <Slider
-                    slider={slider}
-                    value={settings[slider.key]}
-                    onChange={(value) => {
-                      update(slider.key, value);
-                    }}
-                  />
-                )}
-              </For>
-            </details>
-          )}
-        </For>
       </details>
       <Show when={maybeError()}>{(message) => <div class="error">{message()}</div>}</Show>
     </>
