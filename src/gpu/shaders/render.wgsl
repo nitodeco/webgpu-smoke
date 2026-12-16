@@ -12,6 +12,8 @@
 @group(0) @binding(11) var obstacleRoughnesses: texture_2d_array<f32>;
 
 const ALBEDO = 0.92;
+const AMBIENT_LIGHT = vec3f(0.035, 0.037, 0.042);
+const SHADOW_STRENGTH = 0.85;
 const PHASE_ASYMMETRY = 0.35;
 const LIGHT_COLOR = vec3f(1.0, 0.94, 0.85);
 const SKY_COLOR = vec3f(0.32, 0.4, 0.55);
@@ -198,12 +200,12 @@ fn background(origin: vec3f, rayVector: vec3f, direction: vec3f) -> vec3f {
   let visibility = 0.25 / ((nDotL * (1.0 - smithK) + smithK) * (nDotV * (1.0 - smithK) + smithK));
   let directDiffuse = albedo * ((1.0 - fresnel) / PI);
   let directSpecular = vec3f(ndf * visibility * fresnel);
-  let direct = LIGHT_COLOR * (view.lightIntensity * shadow * nDotL) * (directDiffuse + directSpecular);
+  let direct = LIGHT_COLOR * (view.lightIntensity * mix(1.0, shadow, SHADOW_STRENGTH) * nDotL) * (directDiffuse + directSpecular);
 
   let skyDiffuse = albedo * SKY_COLOR * (0.25 * (0.5 + 0.5 * normal.y));
   let skyFresnel = FLOOR_F0 + (max(1.0 - roughness, FLOOR_F0) - FLOOR_F0) * pow(1.0 - nDotV, 5.0);
   let skySpecular = SKY_COLOR * (0.14 * skyFresnel * (1.0 - roughness * 0.6));
-  let lit = direct + skyDiffuse + skySpecular;
+  let lit = direct + skyDiffuse + skySpecular + albedo * AMBIENT_LIGHT;
 
   let horizontalExtent = max(view.boxExtent.x, view.boxExtent.z);
   let fade = exp(-FLOOR_FADE_PER_EXTENT * length(hit.xz) / max(horizontalExtent, 1.0e-3));
@@ -404,7 +406,7 @@ fn shadeObstacle(
     OBSTACLE_SHADOW_BIAS,
     OBSTACLE_MAX_T,
   );
-  let keyShadow = select(lightSample.x, 0.0, isShadowed);
+  let keyShadow = mix(1.0, select(lightSample.x, 0.0, isShadowed), SHADOW_STRENGTH);
 
   let viewDir = -viewDirection;
   let nDotL = max(dot(normal, view.lightDirection), 0.0);
@@ -442,7 +444,7 @@ fn shadeObstacle(
     SELECTION_COLOR * (0.12 + 0.55 * selectionFresnel),
     obstacleIndex == obstacles.selectedIndex,
   );
-  return direct + skyDiffuse + floorBounce + skySpecular + fireBounce + selectionRim;
+  return direct + skyDiffuse + albedo * AMBIENT_LIGHT + floorBounce + skySpecular + fireBounce + selectionRim;
 }
 
 fn toneMap(color: vec3f) -> vec3f {
